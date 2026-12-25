@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pixel Office — Claude Mission Control</title>
+  <style>
+    :root {
+      --bg: #080c16;
+      --panel: rgba(13, 19, 34, 0.88);
+      --panel-solid: #0f1628;
+      --border: #26334f;
+      --border-hi: #3b4f78;
+      --text: #e6ecf8;
+      --muted: #8b9bb8;
+      --cyan: #38bdf8;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --red-bg: rgba(127, 29, 29, 0.42);
+      --violet: #a78bfa;
+      --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, "Courier New", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 42%, #131c33 0%, #0a0f1d 60%, #060911 100%);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      user-select: none;
+    }
+
+    #officeCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: default;
+    }
+
+    #officeCanvas.pointer {
+      cursor: pointer;
+    }
+
+    /* Translucent Pixel HUD Bar */
+    .hud-bar {
+      position: fixed;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 12px;
+      background: var(--panel);
+      border: 2px solid var(--border);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      flex-wrap: wrap;
+    }
+
+    .hud-left, .hud-stats, .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      font-size: 12px;
+      color: #f1f5f9;
+      text-transform: uppercase;
+    }
+
+    .brand-icon {
+      width: 14px;
+      height: 14px;
+      display: inline-grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1px;
+    }
+
+    .brand-icon i {
+      display: block;
+      background: var(--cyan);
+    }
+    .brand-icon i:nth-child(2) { background: var(--emerald); }
+    .brand-icon i:nth-child(3) { background: var(--violet); }
+    .brand-icon i:nth-child(4) { background: var(--amber); }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      font-size: 10px;
+      border: 1px solid var(--border);
+      background: rgba(8, 12, 22, 0.7);
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .conn-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--amber);
+      display: inline-block;
+    }
+
+    .conn-pill.online {
+      color: var(--emerald);
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .conn-pill.online .conn-dot {
+      background: var(--emerald);
+      box-shadow: 0 0 6px var(--emerald);
+    }
+
+    .conn-pill.offline {
+      color: var(--red);
+      border-color: rgba(248, 113, 113, 0.45);
+    }
+    .conn-pill.offline .conn-dot {
+      background: var(--red);
+    }
+
+    .stat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      background: rgba(8, 12, 22, 0.72);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+
+    .stat-chip .sq {
+      width: 6px;
+      height: 6px;
+      display: inline-block;
+    }
+
+    .stat-chip.running .sq { background: var(--emerald); box-shadow: 0 0 5px var(--emerald); }
+    .stat-chip.waiting .sq { background: var(--cyan); }
+    .stat-chip.blocked .sq { background: var(--red); animation: blinkSq 0.8s steps(2) infinite; }
+    .stat-chip.blocked.has-alert {
+      border-color: var(--red);
+      color: #fecaca;
+      background: rgba(127, 29, 29, 0.45);
+    }
+    .stat-chip.completed .sq { background: #4ade80; }
+
+    @keyframes blinkSq {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    .hud-btn {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      padding: 4px 10px;
+      border: 2px solid var(--border-hi);
+      background: #17213a;
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, transform 0.08s;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .hud-btn:hover {
+      background: #1f2d4f;
+      border-color: var(--cyan);
+    }
+
+    .hud-btn:active {
+      transform: translateY(1px);
+    }
+
+    .hud-btn.primary {
+      background: #0c4a6e;
+      border-color: var(--cyan);
+      color: #e0f2fe;
+    }
+
+    .hud-btn.primary:hover {
+      background: #0369a1;
+    }
+
+    .hud-btn.danger {
+      background: #5c1919;
+      border-color: var(--red);
+      color: #fee2e2;
+    }
+
+    .hud-btn.danger:hover {
+      background: #7f1d1d;
+    }
+
+    .hud-btn.approve {
+      background: #064e3b;
+      border-color: var(--emerald);
+      color: #d1fae5;
+    }
+
+    .hud-btn.approve:hover {
+      background: #047857;
+    }
+
+    .hud-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Floating Permission Alerts Container */
+    .perm-stack {
+      position: fixed;
+      top: 58px;
+      left: 12px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: min(350px, calc(100vw - 24px));
+      pointer-events: none;
+    }
+
+    .perm-card {
+      pointer-events: auto;
+      background: rgba(30, 14, 20, 0.94);
+      border: 2px solid var(--red);
+      box-shadow: 0 0 18px rgba(248, 113, 113, 0.3), 0 6px 22px rgba(0, 0, 0, 0.55);
+      padding: 9px 11px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      animation: permPulse 1.6s ease-in-out infinite;
+    }
+
+    @keyframes permPulse {
+      0%, 100% { border-color: #f87171; box-shadow: 0 0 14px rgba(248, 113, 113, 0.25), 0 6px 22px rgba(0, 0, 0, 0.55); }
+      50% { border-color: #fbbf24; box-shadow: 0 0 22px rgba(251, 191, 36, 0.35), 0 6px 22px rgba(0, 0, 0, 0.55); }
+    }
+
+    .perm-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      cursor: pointer;
+    }
+
+    .perm-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 11px;
+      color: #fecaca;
+    }
+
+    .perm-bang {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      background: var(--red);
+      color: #0b0e17;
+      font-weight: 900;
+      font-size: 11px;
+    }
+
+    .perm-tool {
+      font-size: 10px;
+      padding: 1px 6px;
+      border: 1px solid rgba(251, 191, 36, 0.6);
+      background: rgba(120, 53, 15, 0.45);
+      color: #fde68a;
+      text-transform: uppercase;
+    }
+
+    .perm-preview {
+      font-size: 10.5px;
+      line-height: 1.4;
+      color: #f1f5f9;
+      background: rgba(8, 10, 18, 0.72);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      padding: 5px 7px;
+      max-height: 76px;
+      overflow-y: auto;
+      word-break: break-word;
+      white-space: pre-wrap;
+      margin-bottom: 8px;
+      user-select: text;
+    }
+
+    .perm-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    .perm-actions .hud-btn {
+      flex: 1;
+      justify-content: center;
+      padding: 5px 8px;
+    }
+
+    /* Floating Agent Inspector Card */
+    .inspector {
+      position: fixed;
+      right: 12px;
+      bottom: 12px;
+      z-index: 24;
+      width: min(330px, calc(100vw - 24px));
+      background: var(--panel);
+      border: 2px solid var(--border-hi);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 11px 12px;
+      display: none;
+    }
+
+    .inspector.open {
+      display: block;
+    }
+
+    .insp-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .insp-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      line-height: 1.25;
+    }
+
+    .insp-role {
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .insp-close {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      width: 22px;
+      height: 22px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .insp-close:hover {
+      border-color: var(--red);
+      color: #fecaca;
+    }
+
+    .insp-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      background: rgba(8, 12, 22, 0.72);
+      color: #cbd5e1;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .badge.status-Running {
+      border-color: rgba(52, 211, 153, 0.65);
+      color: var(--emerald);
+      background: rgba(6, 78, 59, 0.35);
+    }
+    .badge.status-Waiting {
+      border-color: rgba(56, 189, 248, 0.55);
+      color: var(--cyan);
+      background: rgba(12, 74, 110, 0.35);
+    }
+    .badge.status-Blocked {
+      border-color: rgba(248, 113, 113, 0.75);
+      color: #fecaca;
+      background: rgba(127, 29, 29, 0.48);
+    }
+    .badge.status-Completed {
+      border-color: rgba(74, 222, 128, 0.6);
+      color: #86efac;
+      background: rgba(20, 83, 45, 0.38);
+    }
+
+    .insp-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 4px 10px;
+      font-size: 10.5px;
+      margin-bottom: 9px;
+      color: #cbd5e1;
+    }
+
+    .insp-k {
+      color: var(--muted);
+    }
+
+    .insp-v {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: text;
+    }
+
+    .insp-msgs {
+      max-height: 92px;
+      overflow-y: auto;
+      background: rgba(7, 10, 18, 0.75);
+      border: 1px solid var(--border);
+      padding: 6px;
+      margin-bottom: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      user-select: text;
+    }
+
+    .insp-msg {
+      font-size: 10px;
+      line-height: 1.35;
+      color: #dbe4f3;
+      word-break: break-word;
+    }
+
+    .insp-msg.sender-user { color: var(--cyan); }
+    .insp-msg.sender-tool { color: var(--amber); }
+    .insp-msg.sender-system { color: var(--muted); font-style: italic; }
+
+    .insp-msg-tag {
+      font-weight: 700;
+      margin-right: 4px;
+      text-transform: uppercase;
+      font-size: 9px;
+      opacity: 0.85;
+    }
+
+    .insp-form {
+      display: flex;
+      gap: 6px;
+    }
+
+    .insp-input {
+      flex: 1;
+      min-width: 0;
+      background: rgba(6, 9, 17, 0.9);
+      border: 2px solid var(--border);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 5px 8px;
+      outline: none;
+    }
+
+    .insp-input:focus {
+      border-color: var(--cyan);
+    }
+
+    .insp-feedback {
+      margin-top: 5px;
+      font-size: 10px;
+      color: var(--emerald);
+      min-height: 13px;
+    }
+
+    .insp-feedback.err {
+      color: var(--red);
+    }
+
+    /* Hover Tooltip for Server Rack / Whiteboard / Desk */
+    .hover-tip {
+      position: fixed;
+      z-index: 30;
+      pointer-events: none;
+      display: none;
+      max-width: 260px;
+      padding: 7px 9px;
+      background: rgba(10, 15, 28, 0.95);
+      border: 2px solid var(--border-hi);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      font-size: 10.5px;
+      line-height: 1.4;
+      color: var(--text);
+    }
+
+    .hover-tip.visible {
+      display: block;
+    }
+
+    .tip-title {
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 4px;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .tip-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 10px;
+    }
+
+    .tip-dot {
+      width: 6px;
+      height: 6px;
+      display: inline-block;
+      margin-right: 5px;
+    }
+
+    /* Bottom-left tiny legend */
+    .hud-hint {
+      position: fixed;
+      bottom: 10px;
+      left: 12px;
+      z-index: 15;
+      padding: 4px 8px;
+      background: rgba(10, 15, 28, 0.72);
+      border: 1px solid var(--border);
+      font-size: 10px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    /* Subtle pixel scanline overlay */
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0) 0px,
+        rgba(255, 255, 255, 0) 3px,
+        rgba(0, 0, 0, 0.045) 4px
+      );
+    }
+
+    /* Empty office toast CTA */
+    .empty-banner {
+      position: fixed;
+      left: 50%;
+      bottom: 42px;
+      transform: translateX(-50%);
+      z-index: 18;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px;
+      background: var(--panel);
+      border: 2px solid var(--border-hi);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      font-size: 11px;
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+
+    .empty-banner.visible {
+      display: flex;
+    }
+
+    @media (max-width: 720px) {
+      .hud-hint { display: none; }
+      .hud-bar { padding: 6px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="officeCanvas" aria-label="Isometric Pixel Office view"></canvas>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <!-- Top Translucent Pixel HUD -->
+  <header class="hud-bar">
+    <div class="hud-left">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span>Pixel Office</span>
+      </div>
+      <span id="connPill" class="conn-pill">
+        <span class="conn-dot"></span>
+        <span id="connText">Connecting</span>
+      </span>
+    </div>
+
+    <div class="hud-stats" id="hudStats">
+      <span class="stat-chip running" title="Running agents"><span class="sq"></span><span id="statRunning">0</span> RUN</span>
+      <span class="stat-chip waiting" title="Waiting agents"><span class="sq"></span><span id="statWaiting">0</span> WAIT</span>
+      <span class="stat-chip blocked" id="chipBlocked" title="Blocked on PermissionRequest"><span class="sq"></span><span id="statBlocked">0</span> BLK</span>
+      <span class="stat-chip completed" title="Completed agents"><span class="sq"></span><span id="statCompleted">0</span> DONE</span>
+      <span class="stat-chip" id="statOverflow" style="display:none;color:#fde68a;border-color:#ca8a04;">+0</span>
+    </div>
+
+    <div class="hud-right">
+      <button id="demoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+      <a id="hqLink" class="hud-btn" href="/" style="display:none;">Mission Control</a>
+    </div>
+  </header>
+
+  <!-- Floating Permission Request Cards -->
+  <section id="permStack" class="perm-stack" aria-live="polite"></section>
+
+  <!-- Floating Agent Inspector Card -->
+  <aside id="inspector" class="inspector" aria-label="Selected agent inspector">
+    <div class="insp-head">
+      <div>
+        <div id="inspName" class="insp-name">—</div>
+        <div id="inspRole" class="insp-role">—</div>
+      </div>
+      <button id="inspClose" class="insp-close" type="button" title="Close (Esc)">x</button>
+    </div>
+
+    <div class="insp-badges">
+      <span id="inspStatus" class="badge">Waiting</span>
+      <span id="inspProvider" class="badge">—</span>
+    </div>
+
+    <div class="insp-grid">
+      <span class="insp-k">Model</span>
+      <span id="inspModel" class="insp-v">—</span>
+      <span class="insp-k">Worktree</span>
+      <span id="inspWorktree" class="insp-v">—</span>
+      <span class="insp-k">Last Tool</span>
+      <span id="inspTool" class="insp-v">—</span>
+    </div>
+
+    <div id="inspPermSlot" style="margin-bottom:8px;display:none;"></div>
+
+    <div id="inspMsgs" class="insp-msgs"></div>
+
+    <form id="inspForm" class="insp-form" autocomplete="off">
+      <input id="inspInput" class="insp-input" type="text" placeholder="Send prompt to agent..." maxlength="2000">
+      <button id="inspSend" class="hud-btn primary" type="submit">Send</button>
+    </form>
+    <div id="inspFeedback" class="insp-feedback"></div>
+  </aside>
+
+  <!-- Hover Tooltip -->
+  <div id="hoverTip" class="hover-tip" role="tooltip"></div>
+
+  <!-- Empty Office CTA -->
+  <div id="emptyBanner" class="empty-banner">
+    <span>Office desks are quiet.</span>
+    <button id="emptyDemoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+  </div>
+
+  <!-- Bottom Hint -->
+  <div class="hud-hint">Click a desk to inspect &amp; prompt &bull; Hover server rack for Pool LEDs</div>
+
+  <script src="/static/office.js"></script>
+</body>
+</html>

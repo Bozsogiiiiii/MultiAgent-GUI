@@ -1,0 +1,69 @@
+# CLIProxyAPI Configuration for Mission Control
+# Local OAuth multi-account proxy listening on loopback only.
+#
+# Documentation & OAuth login commands:
+#   Claude Pro/Max OAuth:      .\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -claude-login
+#   ChatGPT/Codex OAuth:       .\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -codex-login
+#   Google Antigravity OAuth:  .\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -antigravity-login
+#   Google AI Ultra OAuth:     .\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -google-ultra-login
+# (Or run the interactive helper: .\login-oauth.ps1)
+#
+# To pool multiple accounts of the same provider, run the login command once
+# per account. CLIProxyAPI stores each account's token JSON inside `auth-dir`
+# and distributes requests across them using `routing.strategy: round-robin`.
+
+host: "127.0.0.1"
+port: 8317
+# Directory where OAuth credential files are stored (gitignored).
+auth-dir: "./.auth/cliproxy"
+# Local API keys accepted by CLIProxyAPI (used by claude-code-router -> CLIProxyAPI).
+# Override via CLIPROXY_API_KEY in .env when running start.ps1.
+api-keys:
+  - "cliproxy-local-key"
+# Multi-account routing and quota failover.
+routing:
+  strategy: "round-robin"
+  # Automatically rotate to the next healthy account on rate-limit / overload.
+  retry-on-status:
+    - 429
+    - 503
+  request-retry: 3
+  max-retry-interval: 30
+  quota-exceeded:
+    switch-project: true
+    switch-preview-model: true
+# Optional: remote management API disabled by default for security.
+remote-management:
+  allow-remote: false
+  secret-key: ""
+  disable-control-panel: true
+# Logging & diagnostics
+debug: false
+logging-to-file: false
+usage-statistics-enabled: false
+# ---------------------------------------------------------------------------
+# OAuth Provider Pools (no API keys required)
+# ---------------------------------------------------------------------------
+# Add multiple accounts via CLI login; tokens are persisted in `auth-dir`:
+#
+# 1. Claude Pro / Max (Anthropic OAuth)
+#    Run `.\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -claude-login` for each Claude subscription.
+#    Served models include: claude-opus-4-5, claude-sonnet-4-5
+#
+# 2. ChatGPT / Codex (OpenAI OAuth)
+#    Run `.\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -codex-login` for each ChatGPT/Codex subscription.
+#    Served models include: codex-mini, gpt-5-codex
+#
+# 3. Google Antigravity / Google AI Ultra (Google OAuth)
+#    Run `.\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -antigravity-login`
+#    or  `.\bin\cliproxyapi.exe -config configs\cliproxy-config.yaml -google-ultra-login`
+#    for each Google AI account.
+#    Served models include: gemini-2.5-flash, gemini-2.5-pro
+#
+# Note: Static API-key entries are intentionally omitted below so CLIProxyAPI
+# operates strictly as a zero-API-key OAuth pool for subscribed accounts.
+claude-api-key: []
+codex-api-key: []
+gemini-api-key: []
+server:
+  server-id: e95827cf-cfaf-49db-9e40-5405e00dbd88

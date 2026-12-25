@@ -1,0 +1,64 @@
+{
+  "LOG": false,
+  "LOG_LEVEL": "info",
+  "HOST": "127.0.0.1",
+  "PORT": 3456,
+  "API_TIMEOUT_MS": 600000,
+  "Providers": [
+    {
+      "name": "cliproxy",
+      "api_base_url": "http://127.0.0.1:8317/v1/chat/completions",
+      "api_key": "cliproxy-local-key",
+      "models": [
+        "claude-opus-4-5",
+        "claude-sonnet-4-5",
+        "codex-mini",
+        "gpt-5-codex"
+      ]
+    },
+    {
+      "name": "groq",
+      "api_base_url": "https://api.groq.com/openai/v1/chat/completions",
+      "api_key": "$GROQ_API_KEY",
+      "models": [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant"
+      ]
+    },
+    {
+      "name": "gemini",
+      "api_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "api_key": "$GEMINI_API_KEY",
+      "models": [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro"
+      ]
+    },
+    {
+      "name": "modal_vllm",
+      "enabled": false,
+      "api_base_url": "http://127.0.0.1:8000/v1/chat/completions",
+      "api_key": "$MODAL_VLLM_API_KEY",
+      "models": [
+        "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+      ]
+    },
+    {
+      "name": "openrouter",
+      "api_base_url": "https://openrouter.ai/api/v1/chat/completions",
+      "api_key": "$OPENROUTER_API_KEY",
+      "models": [
+        "qwen/qwen3-coder:free",
+        "meta-llama/llama-3.3-70b-instruct:free"
+      ]
+    }
+  ],
+  "Router": {
+    "default": "cliproxy,claude-sonnet-4-5",
+    "think": "cliproxy,claude-opus-4-5",
+    "background": "groq,llama-3.3-70b-versatile",
+    "longContext": "gemini,gemini-2.5-flash",
+    "longContextThreshold": 60000,
+    "webSearch": "gemini,gemini-2.5-flash"
+  }
+}

@@ -1,0 +1,22 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.auth/
+
+# Local binaries & runtime artifacts
+bin/
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Node / vendor build artifacts & nested repos
+vendor/
+node_modules/
