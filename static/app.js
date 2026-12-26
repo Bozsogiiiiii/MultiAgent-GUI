@@ -1,4 +1,3 @@
-/* Agentorium — Unified Real-Time UI (Normal | Office 3D | Office 2D) */
 (() => {
   'use strict';
 
@@ -32,12 +31,14 @@
     claude_cli: 'Claude CLI',
   };
 
+  const t = (key, params) => window.I18N.t(key, params);
+
   const VISUAL_MODES = ['normal', 'office3d', 'office2d'];
   const VISUAL_MODE_STORAGE_KEY = 'mc:visual_mode';
   const VISUAL_MODE_HINTS = {
-    normal: 'Click any card to inspect live chat · Send prompts inline · Alt+1/2/3 switch mode',
-    office3d: 'Click any 3D character to chat · Drag to orbit · Scroll to zoom',
-    office2d: 'Click any pixel desk to chat · 12-LED live Provider Pool rack · Alt+1/2/3 switch mode',
+    normal: 'hint.normal',
+    office3d: 'hint.office3d',
+    office2d: 'hint.office2d',
   };
   const DEFAULT_CLAW3D_PORT = 3000;
 
@@ -45,7 +46,7 @@
     {
       id: 'fullstack-squad',
       name: 'Full-Stack Squad',
-      description: 'Balanced engineering team covering architecture, backend, frontend, and QA.',
+      descriptionKey: 'preset.fullstack',
       agents: [
         { name: 'Architect', role: 'System Design & Contracts', model: 'claude-opus-4-5', provider: 'CLIProxyAPI #1', worktree: 'feat/arch' },
         { name: 'Backend Engineer', role: 'API, DB & Services', model: 'deepseek-v4.1-flash', provider: 'OpenCode Go', worktree: 'feat/backend' },
@@ -56,7 +57,7 @@
     {
       id: 'five-minds',
       name: 'Five Minds Protocol',
-      description: 'Multi-perspective deliberation squad modeled after Agent Designer expert roles.',
+      descriptionKey: 'preset.fiveMinds',
       agents: [
         { name: 'Analyst', role: 'Evidence & Systems Thinking', model: 'deepseek-v4-pro', provider: 'OpenCode Go', worktree: 'minds/analyst' },
         { name: "Devil's Advocate", role: 'Risk & Edge-Case Critique', model: 'moonshotai/kimi-k3.1-pro', provider: 'NVIDIA NIM', worktree: 'minds/devil' },
@@ -68,7 +69,7 @@
     {
       id: 'cascade-cost',
       name: 'Cascade Cost Team',
-      description: 'High-efficiency routing pairing a flagship orchestrator with fast low-cost workers.',
+      descriptionKey: 'preset.cascade',
       agents: [
         { name: 'Lead Orchestrator', role: 'Planning & Delegation', model: 'claude-opus-4-5', provider: 'CLIProxyAPI #1', worktree: 'main' },
         { name: 'Core Coder', role: 'High-Throughput Coding', model: 'deepseek-v4.1-flash', provider: 'OpenCode Go', worktree: 'feat/core' },
@@ -98,7 +99,6 @@
       const saved = window.localStorage.getItem(VISUAL_MODE_STORAGE_KEY);
       if (isValidVisualMode(saved)) return saved;
     } catch {
-      // ignore storage errors
     }
     return 'normal';
   }
@@ -108,7 +108,6 @@
     try {
       window.localStorage.setItem(VISUAL_MODE_STORAGE_KEY, mode);
     } catch {
-      // ignore storage errors
     }
   }
 
@@ -127,7 +126,7 @@
     eventSource: null,
     reconnectTimer: null,
     reconnectDelay: 1200,
-    drafts: new Map(), // Preserve inline prompt drafts across re-renders
+    drafts: new Map(),
     resolvingPerms: new Set(),
     sendingAgents: new Set(),
     connectorRaf: null,
@@ -144,7 +143,6 @@
     claw3dPollTimer: null,
   };
 
-  // DOM Cache
   const els = {
     sseIndicator: document.getElementById('sse-indicator'),
     sseLabel: document.getElementById('sse-label'),
@@ -326,15 +324,13 @@
     editingAgentId: '',
   };
 
-  /* -------------------- Utilities -------------------- */
-
   function formatTime(ts) {
     if (!ts) return '';
     const date = typeof ts === 'number'
       ? new Date(ts < 1e12 ? ts * 1000 : ts)
       : new Date(ts);
     if (Number.isNaN(date.getTime())) return String(ts).slice(0, 8);
-    return date.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return date.toLocaleTimeString(window.I18N.locale, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   function hashString(str) {
@@ -372,7 +368,7 @@
   }
 
   function formatToolInput(toolInput) {
-    if (toolInput === null || toolInput === undefined || toolInput === '') return '(no input payload)';
+    if (toolInput === null || toolInput === undefined || toolInput === '') return t('perm.noInput');
     if (typeof toolInput === 'string') return toolInput;
     try {
       return JSON.stringify(toolInput, null, 2);
@@ -395,14 +391,138 @@
     if (type === 'error') logClientError(String(message));
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = String(message || '');
+    el.setAttribute('role', type === 'error' || type === 'warning' ? 'alert' : 'status');
+    const text = document.createElement('span');
+    text.className = 'toast-text';
+    text.textContent = String(message || '');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'toast-dismiss';
+    dismiss.textContent = '×';
+    dismiss.setAttribute('aria-label', t('common.close'));
+    el.append(text, dismiss);
     els.toastContainer.appendChild(el);
-    window.setTimeout(() => {
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(8px)';
-      el.style.transition = 'opacity 180ms ease, transform 180ms ease';
-      window.setTimeout(() => el.remove(), 200);
-    }, duration);
+
+    let remaining = type === 'error' ? Math.max(duration, 12000) : duration;
+    let startedAt = 0;
+    let timer = 0;
+    const remove = () => {
+      window.clearTimeout(timer);
+      el.remove();
+    };
+    const resume = () => {
+      window.clearTimeout(timer);
+      startedAt = Date.now();
+      timer = window.setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        el.style.transition = 'opacity 180ms ease, transform 180ms ease';
+        timer = window.setTimeout(remove, 200);
+      }, remaining);
+    };
+    const pause = () => {
+      if (!startedAt) return;
+      window.clearTimeout(timer);
+      remaining = Math.max(1500, remaining - (Date.now() - startedAt));
+      startedAt = 0;
+      el.style.opacity = '';
+      el.style.transform = '';
+    };
+    dismiss.addEventListener('click', remove);
+    el.addEventListener('mouseenter', pause);
+    el.addEventListener('mouseleave', resume);
+    el.addEventListener('focusin', pause);
+    el.addEventListener('focusout', resume);
+    resume();
+  }
+
+  const dialogStack = [];
+
+  function isShown(el) {
+    return Boolean(el && el.isConnected && !el.classList.contains('hidden'));
+  }
+
+  function topDialog() {
+    for (let i = dialogStack.length - 1; i >= 0; i -= 1) {
+      if (isShown(dialogStack[i].el)) return dialogStack[i];
+    }
+    return null;
+  }
+
+  function dialogFocusables(root) {
+    const nodes = root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]');
+    return Array.from(nodes).filter((el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0);
+  }
+
+  function openDialog(el, close = null) {
+    if (dialogStack.some((entry) => entry.el === el)) return;
+    const opener = document.activeElement;
+    const agentId = opener?.closest?.('[data-agent-id]')?.dataset.agentId || '';
+    dialogStack.push({ el, close, opener, agentId });
+  }
+
+  function releaseDialog(el) {
+    const index = dialogStack.findIndex((entry) => entry.el === el);
+    if (index < 0) return;
+    const [{ opener, agentId }] = dialogStack.splice(index, 1);
+    const usable = (node) => Boolean(node && node !== document.body && node.isConnected && node.getClientRects().length > 0);
+    let target = usable(opener) ? opener : null;
+    if (!target && agentId) {
+      target = els.treeLevels.querySelector(`[data-agent-id="${CSS.escape(agentId)}"]`);
+    }
+    if (!usable(target)) {
+      const below = topDialog();
+      const items = below ? dialogFocusables(below.el) : [els.btnOpenSettings];
+      target = items.find((node) => node?.dataset.focusKey && node.dataset.focusKey === wizard.focusKey) || items[0];
+    }
+    target?.focus?.({ preventScroll: true });
+  }
+
+  function handleDialogKey(e) {
+    const top = topDialog();
+    if (!top) return false;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      top.close?.();
+      return true;
+    }
+    if (e.key !== 'Tab') return false;
+    const items = dialogFocusables(top.el);
+    const active = document.activeElement;
+    const side = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const hasNext = top.el.contains(active) && items.some((el) => el !== active && (active.compareDocumentPosition(el) & side));
+    if (!hasNext) {
+      e.preventDefault();
+      items[e.shiftKey ? items.length - 1 : 0]?.focus();
+    }
+    return true;
+  }
+
+  function syncRovingTabs(list) {
+    for (const tab of list.querySelectorAll('[role="tab"]')) {
+      tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    }
+  }
+
+  function bindTabKeys(list) {
+    syncRovingTabs(list);
+    list.addEventListener('click', () => syncRovingTabs(list));
+    list.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+      const index = tabs.indexOf(document.activeElement);
+      if (index < 0) return;
+      const next = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
   }
 
   async function apiFetch(url, options = {}) {
@@ -419,7 +539,10 @@
     }
     if (!res.ok) {
       const msg = (data && (data.error || data.message || data.detail)) || `HTTP ${res.status}`;
-      throw new Error(msg);
+      const code = data && (data.code || (data.explain && data.explain.code));
+      throw new Error(code && window.I18N.has(`err.${code}.title`)
+        ? `${t(`err.${code}.title`)}: ${t(`err.${code}.text`)}`
+        : msg);
     }
     return data;
   }
@@ -435,12 +558,9 @@
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
-    // Static trusted icon path definitions only
     svg.innerHTML = pathMarkup;
     return svg;
   }
-
-  /* -------------------- Claw3D & Office 2D Renderer Bridges -------------------- */
 
   function getOfficeSnapshot() {
     return {
@@ -464,26 +584,29 @@
     state.claw3dUrl = `${base}/office?embed=mc`;
   }
 
-  function updateClaw3dToolbar(mode, labelText) {
+  function updateClaw3dToolbar(mode, labelKey) {
     if (!els.claw3dStageTools || !els.claw3dStatusPill || !els.claw3dStatusLabel) return;
     const inOffice3d = state.visualMode === 'office3d';
     els.claw3dStageTools.classList.toggle('hidden', !inOffice3d);
     els.claw3dStatusPill.classList.remove('online', 'starting', 'offline');
     const pillMode = mode === 'online' || mode === 'starting' ? mode : 'offline';
     els.claw3dStatusPill.classList.add(pillMode);
-    if (labelText) {
-      els.claw3dStatusLabel.textContent = labelText;
+    state.claw3dToolbar = [mode, labelKey];
+    const defaultKey = pillMode === 'starting' ? 'claw.starting' : 'claw.offline';
+    const params = { port: state.claw3dPort };
+    if (labelKey) {
+      els.claw3dStatusLabel.textContent = t(labelKey, params);
     } else if (pillMode === 'online') {
       els.claw3dStatusLabel.textContent = `Claw3D :${state.claw3dPort}`;
-    } else if (pillMode === 'starting') {
-      els.claw3dStatusLabel.textContent = `Starting :${state.claw3dPort}...`;
     } else {
-      els.claw3dStatusLabel.textContent = `Claw3D offline`;
+      els.claw3dStatusLabel.textContent = t(defaultKey, params);
     }
   }
 
-  function showClaw3dOverlay({ mode = 'offline', title, message, detail = '', showStart = true, startLabel = 'Start Claw3D 3D Office', startDisabled = false, showSwitch2d = true }) {
+  function showClaw3dOverlay(build) {
     if (!els.claw3dOverlay) return;
+    state.claw3dOverlayBuild = build;
+    const { mode = 'offline', title, message, detail = '', showStart = true, startLabel = t('claw.start'), startDisabled = false, showSwitch2d = true } = build();
     els.claw3dOverlay.classList.remove('hidden', 'starting', 'error', 'offline');
     els.claw3dOverlay.classList.add(mode);
     if (els.claw3dOverlayTitle && title) els.claw3dOverlayTitle.textContent = title;
@@ -546,6 +669,19 @@
       ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}t=${Date.now()}`
       : baseUrl;
 
+    if (window.location.port !== '8787') {
+      els.iframeClaw3d.classList.add('hidden');
+      updateClaw3dToolbar('online');
+      showClaw3dOverlay(() => ({
+        mode: 'offline',
+        title: t('claw.embedTitle'),
+        message: t('claw.embedMsg'),
+        detail: baseUrl,
+        showStart: false,
+      }));
+      return;
+    }
+
     if (forceReload || !state.claw3dLoaded || !els.iframeClaw3d.getAttribute('src')) {
       els.iframeClaw3d.setAttribute('src', targetUrl);
       state.claw3dLoaded = true;
@@ -553,7 +689,7 @@
 
     els.iframeClaw3d.classList.remove('hidden');
     hideClaw3dOverlay();
-    updateClaw3dToolbar('online', `Claw3D :${state.claw3dPort}`);
+    updateClaw3dToolbar('online');
 
     if (!forceReload && state.selectedAgentId) {
       postFocusAgentToClaw3d(state.selectedAgentId);
@@ -565,15 +701,15 @@
     if (attemptsLeft <= 0) {
       state.claw3dStarting = false;
       updateClaw3dToolbar('offline');
-      showClaw3dOverlay({
+      showClaw3dOverlay(() => ({
         mode: 'error',
-        title: 'Claw3D startup timed out',
-        message: `Claw3D did not come online on port ${state.claw3dPort} in time. You can retry or switch to Office 2D.`,
+        title: t('claw.timeoutTitle'),
+        message: t('claw.timeoutMsg', { port: state.claw3dPort }),
         detail: `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`,
         showStart: true,
-        startLabel: 'Retry Start Claw3D',
+        startLabel: t('claw.retry'),
         startDisabled: false,
-      });
+      }));
       return;
     }
 
@@ -588,20 +724,18 @@
           loadClaw3dIframe(false);
           return;
         }
-        const bridgeNote = status && status.bridge_running
-          ? `WS bridge online (:${status.bridge_port || 18789}) · waiting for :${state.claw3dPort}...`
-          : `Starting gateway bridge & Next.js 3D server on :${state.claw3dPort}...`;
-        showClaw3dOverlay({
+        showClaw3dOverlay(() => ({
           mode: 'starting',
-          title: 'Starting Claw3D 3D Office...',
-          message: 'Booting the live Three.js office viewport and Agentorium bridge.',
-          detail: bridgeNote,
+          title: t('claw.startingTitle'),
+          message: t('claw.bootMsg'),
+          detail: status && status.bridge_running
+            ? t('claw.bridgeOnline', { bridge: status.bridge_port || 18789, port: state.claw3dPort })
+            : t('claw.bridgeStarting', { port: state.claw3dPort }),
           showStart: true,
-          startLabel: 'Starting...',
+          startLabel: t('claw.startingButton'),
           startDisabled: true,
-        });
+        }));
       } catch {
-        // Keep polling through brief startup latency
       }
       pollClaw3dUntilReady(attemptsLeft - 1);
     }, 1000);
@@ -613,15 +747,15 @@
     state.claw3dStarting = true;
     state.claw3dAutoStartTried = true;
     updateClaw3dToolbar('starting');
-    showClaw3dOverlay({
+    showClaw3dOverlay(() => ({
       mode: 'starting',
-      title: 'Starting Claw3D 3D Office...',
-      message: 'Launching the Claw3D server and Agentorium WebSocket bridge in the background.',
-      detail: `Target: ${state.claw3dUrl}`,
+      title: t('claw.startingTitle'),
+      message: t('claw.launchMsg'),
+      detail: t('claw.target', { url: state.claw3dUrl }),
       showStart: true,
-      startLabel: 'Starting...',
+      startLabel: t('claw.startingButton'),
       startDisabled: true,
-    });
+    }));
 
     try {
       const res = await apiFetch('/api/claw3d/start', { method: 'POST' });
@@ -631,23 +765,22 @@
         state.claw3dStarting = false;
         updateClaw3dToolbar('online');
         loadClaw3dIframe(false);
-        if (manual) showToast(`Claw3D 3D Office online on :${state.claw3dPort}`, 'success', 2400);
+        if (manual) showToast(t('claw.online', { port: state.claw3dPort }), 'success', 2400);
         return;
       }
       pollClaw3dUntilReady(45);
     } catch (err) {
       state.claw3dStarting = false;
       updateClaw3dToolbar('offline');
-      showClaw3dOverlay({
+      showClaw3dOverlay(() => ({
         mode: 'error',
-        title: 'Could not start Claw3D',
-        message: 'Failed to launch the local Claw3D 3D Office process. Switch to Office 2D or retry.',
-        detail: err.message || 'Unknown error',
+        title: t('claw.failTitle'),
+        message: t('claw.failMsg'),
+        detail: err.message || t('common.unknownError'),
         showStart: true,
-        startLabel: 'Start Claw3D 3D Office',
         startDisabled: false,
-      });
-      if (manual) showToast(`Claw3D start failed: ${err.message}`, 'error');
+      }));
+      if (manual) showToast(t('claw.startFailed', { error: err.message }), 'error');
     }
   }
 
@@ -655,17 +788,16 @@
     const autoStart = options.autoStart !== false;
     if (state.claw3dStarting || state.claw3dChecking) return;
 
-    // If iframe already loaded, keep it visible immediately while verifying server silently
     if (!state.claw3dLoaded) {
-      updateClaw3dToolbar('starting', `Checking :${state.claw3dPort}...`);
-      showClaw3dOverlay({
+      updateClaw3dToolbar('starting', 'claw.checkingShort');
+      showClaw3dOverlay(() => ({
         mode: 'starting',
-        title: 'Connecting to Claw3D 3D Office...',
-        message: `Checking local Claw3D server status on http://127.0.0.1:${state.claw3dPort}.`,
+        title: t('claw.connectingTitle'),
+        message: t('claw.connectingMsg', { port: state.claw3dPort }),
         detail: '',
         showStart: false,
         showSwitch2d: true,
-      });
+      }));
     }
 
     state.claw3dChecking = true;
@@ -682,7 +814,6 @@
       }
 
       if (state.claw3dLoaded) {
-        // Server went offline after being loaded; hide stale frame & show recovery overlay
         state.claw3dLoaded = false;
         if (els.iframeClaw3d) {
           els.iframeClaw3d.classList.add('hidden');
@@ -691,28 +822,28 @@
       }
 
       if (!status || !status.installed) {
-        updateClaw3dToolbar('offline', 'Claw3D missing');
-        showClaw3dOverlay({
+        updateClaw3dToolbar('offline', 'claw.missingShort');
+        showClaw3dOverlay(() => ({
           mode: 'offline',
-          title: 'Claw3D not installed',
-          message: 'The vendor/claw3d directory was not found. Use Office 2D Pixel Office for now.',
-          detail: 'Expected vendor/claw3d/server/index.js',
+          title: t('claw.notInstalledTitle'),
+          message: t('claw.notInstalledMsg'),
+          detail: `${t('claw.expected')} vendor/claw3d/server/index.js`,
           showStart: false,
           showSwitch2d: true,
-        });
+        }));
         return;
       }
 
       if (!status.built) {
-        updateClaw3dToolbar('offline', 'Claw3D not built');
-        showClaw3dOverlay({
+        updateClaw3dToolbar('offline', 'claw.notBuiltShort');
+        showClaw3dOverlay(() => ({
           mode: 'offline',
-          title: 'Claw3D build required',
-          message: 'Claw3D is installed but not built yet. Run npm run build inside vendor/claw3d, or switch to Office 2D.',
-          detail: 'Missing vendor/claw3d/.next',
+          title: t('claw.buildTitle'),
+          message: t('claw.buildMsg'),
+          detail: `${t('claw.buildMissing')} vendor/claw3d/.next`,
           showStart: false,
           showSwitch2d: true,
-        });
+        }));
         return;
       }
 
@@ -723,29 +854,27 @@
       }
 
       updateClaw3dToolbar('offline');
-      showClaw3dOverlay({
+      showClaw3dOverlay(() => ({
         mode: 'offline',
-        title: 'Claw3D 3D Office is offline',
-        message: 'Start the local Claw3D server to explore the full Three.js 3D office inside Agentorium.',
+        title: t('claw.offlineTitle'),
+        message: t('claw.offlineMsg'),
         detail: `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`,
         showStart: true,
-        startLabel: 'Start Claw3D 3D Office',
         startDisabled: false,
         showSwitch2d: true,
-      });
+      }));
     } catch (err) {
       if (!state.claw3dLoaded) {
         updateClaw3dToolbar('offline');
-        showClaw3dOverlay({
+        showClaw3dOverlay(() => ({
           mode: 'error',
-          title: 'Claw3D status unavailable',
-          message: 'Could not reach /api/claw3d/status. Retry or switch to Office 2D.',
-          detail: err.message || 'Network error',
+          title: t('claw.statusFailTitle'),
+          message: t('claw.statusFailMsg'),
+          detail: err.message || t('common.networkError'),
           showStart: true,
-          startLabel: 'Start Claw3D 3D Office',
           startDisabled: false,
           showSwitch2d: true,
-        });
+        }));
       }
     } finally {
       state.claw3dChecking = false;
@@ -760,12 +889,12 @@
       if (status && status.running) {
         state.claw3dLoaded = false;
         loadClaw3dIframe(true);
-        showToast('Claw3D 3D Office reloaded.', 'info', 1800);
+        showToast(t('claw.reloaded'), 'info', 1800);
       } else {
         await startClaw3d(true);
       }
     } catch (err) {
-      showToast(`Claw3D reload failed: ${err.message}`, 'error');
+      showToast(t('claw.reloadFailed', { error: err.message }), 'error');
     } finally {
       if (els.btnClaw3dReload) {
         window.setTimeout(() => els.btnClaw3dReload.classList.remove('spinning'), 300);
@@ -821,7 +950,6 @@
         body: JSON.stringify({ visual_mode: mode }),
       });
     } catch {
-      // Non-fatal if server doesn't persist prefs yet
     }
   }
 
@@ -840,7 +968,7 @@
     }
 
     if (els.stageModeHint) {
-      els.stageModeHint.textContent = VISUAL_MODE_HINTS[next] || '';
+      els.stageModeHint.textContent = VISUAL_MODE_HINTS[next] ? t(VISUAL_MODE_HINTS[next]) : '';
     }
 
     if (els.claw3dStageTools) {
@@ -872,8 +1000,6 @@
       persistVisualMode(next);
     }
   }
-
-  /* -------------------- State Normalization -------------------- */
 
   function arrayFromCollection(val) {
     if (!val) return [];
@@ -998,8 +1124,6 @@
     return count;
   }
 
-  /* -------------------- Rendering -------------------- */
-
   function renderAll() {
     renderCountersAndDemo();
     renderPool();
@@ -1023,11 +1147,11 @@
       pendingCount
     );
 
-    els.agentsCounterText.textContent = `${runningCount} Running / ${agents.length} Total`;
+    els.agentsCounterText.textContent = t('counter.agents', { running: runningCount, total: agents.length });
 
     if (blockedCount > 0) {
       els.blockedCounter.classList.remove('hidden');
-      els.blockedCounterText.textContent = `${blockedCount} Blocked`;
+      els.blockedCounterText.textContent = t('counter.blocked', { count: blockedCount });
     } else {
       els.blockedCounter.classList.add('hidden');
     }
@@ -1042,30 +1166,37 @@
     if (state.demoRunning) {
       els.btnDemoStop.classList.remove('hidden');
       els.btnDemoStart.disabled = true;
-      els.btnDemoStart.querySelector('span').textContent = 'Demo Running...';
+      els.btnDemoStart.querySelector('span').textContent = t('demo.running');
     } else {
       els.btnDemoStop.classList.add('hidden');
       els.btnDemoStart.disabled = false;
-      els.btnDemoStart.querySelector('span').textContent = 'Demo Raj Indítása';
+      els.btnDemoStart.querySelector('span').textContent = t('demo.start');
     }
   }
 
+  let showAllPool = false;
+
   function renderPool() {
     const frag = document.createDocumentFragment();
+    let hiddenPool = 0;
+    let extraPool = 0;
     const keys = new Set([...POOL_ORDER, ...Object.keys(state.pool || {})]);
+    const focusedKey = document.activeElement?.closest?.('.pool-pill')?.dataset.key;
 
     for (const key of keys) {
       const entry = (state.pool && state.pool[key]) || {
         label: POOL_DEFAULT_LABELS[key] || key,
         status: 'unconfigured',
-        detail: 'Waiting for status check',
+        detail: t('pool.waitingCheck'),
       };
       const status = String(entry.status || 'unconfigured').toLowerCase();
 
       const pill = document.createElement('div');
       pill.className = 'pool-pill';
       pill.setAttribute('data-status', status);
+      pill.setAttribute('data-key', key);
       pill.setAttribute('tabindex', '0');
+      pill.setAttribute('role', 'group');
 
       const dot = document.createElement('span');
       dot.className = 'pool-dot';
@@ -1084,25 +1215,67 @@
 
       const tooltip = document.createElement('div');
       tooltip.className = 'pool-tooltip';
+      tooltip.id = `pool-tip-${key}`;
+      tooltip.setAttribute('role', 'tooltip');
+      pill.setAttribute('aria-describedby', tooltip.id);
       const tipHead = document.createElement('div');
       tipHead.className = 'pool-tooltip-status';
       const tipName = document.createElement('span');
       tipName.textContent = key;
       const tipStatus = document.createElement('span');
-      tipStatus.textContent = status;
+      const statusText = window.I18N.has(`pool.status.${status}`) ? t(`pool.status.${status}`) : status;
+      tipStatus.textContent = statusText;
+      pill.setAttribute('aria-label', `${label.textContent}: ${statusText}`);
       tipHead.appendChild(tipName);
       tipHead.appendChild(tipStatus);
       const tipDetail = document.createElement('div');
       tipDetail.className = 'pool-tooltip-detail';
-      tipDetail.textContent = entry.detail || (entry.port ? `127.0.0.1:${entry.port}` : status);
+      tipDetail.textContent = entry.detail || (entry.port ? `127.0.0.1:${entry.port}` : statusText);
       tooltip.appendChild(tipHead);
       tooltip.appendChild(tipDetail);
       pill.appendChild(tooltip);
 
+      if (status === 'unconfigured' && !showAllPool) {
+        hiddenPool += 1;
+        continue;
+      }
+      if (status === 'unconfigured') extraPool += 1;
       frag.appendChild(pill);
     }
 
+    const toggle = document.createElement('button');
+    {
+      toggle.type = 'button';
+      toggle.className = 'pool-more';
+      toggle.setAttribute('aria-expanded', String(showAllPool));
+      toggle.textContent = showAllPool ? t('pool.showLess') : t('pool.showMore', { count: hiddenPool });
+      toggle.addEventListener('click', () => {
+        showAllPool = !showAllPool;
+        renderPool();
+        els.poolPills.querySelector('.pool-more')?.focus({ preventScroll: true });
+      });
+      frag.appendChild(toggle);
+    }
+
     els.poolPills.replaceChildren(frag);
+    if (!showAllPool) fitPoolToOneRow(toggle, hiddenPool);
+    else if (!extraPool && toggle.offsetTop <= els.poolPills.firstElementChild.offsetTop + 14) toggle.remove();
+    if (focusedKey) {
+      els.poolPills.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function fitPoolToOneRow(toggle, hidden) {
+    const pills = [...els.poolPills.querySelectorAll('.pool-pill')];
+    const wraps = () => pills.length > 1 && toggle.offsetTop > pills[0].offsetTop + pills[0].offsetHeight / 2;
+    let count = hidden;
+    toggle.textContent = t('pool.showMore', { count });
+    while (wraps()) {
+      pills.pop().remove();
+      count += 1;
+      toggle.textContent = t('pool.showMore', { count });
+    }
+    if (!count) toggle.remove();
   }
 
   function renderPermissions() {
@@ -1131,12 +1304,12 @@
 
       const agentEl = document.createElement('span');
       agentEl.className = 'perm-agent-name';
-      agentEl.textContent = req.agent_name || req.agent_id || 'Agent';
+      agentEl.textContent = req.agent_name || req.agent_id || t('common.agent');
       top.appendChild(agentEl);
 
       const toolEl = document.createElement('span');
       toolEl.className = 'perm-tool-badge';
-      toolEl.textContent = req.tool_name || 'Tool';
+      toolEl.textContent = req.tool_name || t('common.tool');
       top.appendChild(toolEl);
 
       if (req.created_at) {
@@ -1171,7 +1344,7 @@
       approveBtn.disabled = isResolving;
       approveBtn.appendChild(svgIcon('<path d="M20 6 9 17l-5-5" />', 13));
       const approveLabel = document.createElement('span');
-      approveLabel.textContent = isResolving ? 'Sending...' : 'Approve';
+      approveLabel.textContent = isResolving ? t('common.sending') : t('common.approve');
       approveBtn.appendChild(approveLabel);
       approveBtn.addEventListener('click', () => resolvePermission(req.request_id, 'allow'));
 
@@ -1181,7 +1354,7 @@
       denyBtn.disabled = isResolving;
       denyBtn.appendChild(svgIcon('<path d="M18 6 6 18M6 6l12 12" />', 13));
       const denyLabel = document.createElement('span');
-      denyLabel.textContent = 'Deny';
+      denyLabel.textContent = t('common.deny');
       denyBtn.appendChild(denyLabel);
       denyBtn.addEventListener('click', () => resolvePermission(req.request_id, 'deny'));
 
@@ -1288,7 +1461,6 @@
           try {
             restored.setSelectionRange(focusRange[0], focusRange[1]);
           } catch {
-            // ignore
           }
         }
       }
@@ -1320,7 +1492,7 @@
     if (pendingCount > 0) {
       const permBadge = document.createElement('div');
       permBadge.className = 'agent-card-perm-badge';
-      permBadge.textContent = pendingCount === 1 ? 'Permission Needed' : `${pendingCount} Permissions`;
+      permBadge.textContent = pendingCount === 1 ? t('perm.needed') : t('perm.count', { count: pendingCount });
       card.appendChild(permBadge);
     }
 
@@ -1343,7 +1515,7 @@
     nameEl.title = agent.name || agent.id;
     const roleEl = document.createElement('div');
     roleEl.className = 'agent-role';
-    roleEl.textContent = agent.role || (!agent.parent_id ? 'Project Manager' : 'Subagent');
+    roleEl.textContent = agent.role || (!agent.parent_id ? t('card.pm') : t('card.subagent'));
     roleEl.title = roleEl.textContent;
     titles.appendChild(nameEl);
     titles.appendChild(roleEl);
@@ -1351,7 +1523,7 @@
 
     const badge = document.createElement('span');
     badge.className = `status-badge ${statusKey}`;
-    badge.textContent = status;
+    badge.textContent = t(`status.${statusKey}`);
 
     head.appendChild(identity);
     head.appendChild(badge);
@@ -1364,7 +1536,7 @@
       const modelChip = document.createElement('span');
       modelChip.className = 'meta-chip model';
       modelChip.textContent = agent.model;
-      modelChip.title = `Model: ${agent.model}`;
+      modelChip.title = t('card.modelTitle', { value: agent.model });
       meta.appendChild(modelChip);
     }
 
@@ -1372,7 +1544,7 @@
       const providerChip = document.createElement('span');
       providerChip.className = 'meta-chip provider';
       providerChip.textContent = agent.provider;
-      providerChip.title = `Provider: ${agent.provider}`;
+      providerChip.title = t('card.providerTitle', { value: agent.provider });
       meta.appendChild(providerChip);
     }
 
@@ -1392,8 +1564,8 @@
     const modelBtn = document.createElement('button');
     modelBtn.type = 'button';
     modelBtn.className = 'btn-agent-model';
-    modelBtn.textContent = '⚙ Modell';
-    modelBtn.title = 'Előfizetés, modell és fallback lánc beállítása';
+    modelBtn.textContent = t('card.modelButton');
+    modelBtn.title = t('card.modelButtonTitle');
     modelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       openAgentModelModal(agent.id);
@@ -1422,7 +1594,7 @@
     toolPrefix.textContent = '>_';
     const toolText = document.createElement('span');
     toolText.className = 'tool-chip-text';
-    toolText.textContent = agent.last_tool || 'Idle — no tool calls yet';
+    toolText.textContent = agent.last_tool || t('card.idle');
     toolText.title = toolText.textContent;
     toolChip.appendChild(toolPrefix);
     toolChip.appendChild(toolText);
@@ -1436,7 +1608,8 @@
     input.type = 'text';
     input.className = 'inline-prompt-input';
     input.dataset.agentId = agent.id;
-    input.placeholder = 'Enter prompt for this agent...';
+    input.placeholder = t('card.promptPlaceholder');
+    input.setAttribute('aria-label', t('card.promptPlaceholder'));
     input.value = state.drafts.get(agent.id) || '';
     input.addEventListener('input', () => {
       state.drafts.set(agent.id, input.value);
@@ -1448,7 +1621,7 @@
     sendBtn.type = 'submit';
     sendBtn.className = 'inline-send-btn';
     sendBtn.disabled = isSending;
-    sendBtn.textContent = isSending ? '...' : 'Send';
+    sendBtn.textContent = isSending ? '…' : t('common.send');
     sendBtn.addEventListener('click', (e) => e.stopPropagation());
 
     form.addEventListener('submit', async (e) => {
@@ -1548,10 +1721,10 @@
 
     if (!agent) {
       els.quickPromptAgent.className = 'quick-prompt-target empty';
-      if (nameEl) nameEl.textContent = 'No agent';
+      if (nameEl) nameEl.textContent = t('quick.noAgent');
       els.quickPromptInput.disabled = true;
       els.quickPromptSend.disabled = true;
-      els.quickPromptInput.placeholder = 'Select an agent in the office to send a prompt...';
+      els.quickPromptInput.placeholder = t('quick.placeholder');
       return;
     }
 
@@ -1562,7 +1735,7 @@
     if (nameEl) nameEl.textContent = label;
     els.quickPromptInput.disabled = false;
     els.quickPromptSend.disabled = sending;
-    els.quickPromptInput.placeholder = `Send prompt to ${label}...`;
+    els.quickPromptInput.placeholder = t('quick.sendTo', { name: label });
   }
 
   function renderChatHeader() {
@@ -1570,13 +1743,13 @@
     if (!agent) {
       els.chatAvatar.className = 'agent-avatar sm avatar-cyan';
       els.chatAvatar.textContent = '--';
-      els.chatAgentName.textContent = 'Select an agent';
+      els.chatAgentName.textContent = t('chat.selectAgent');
       els.chatAgentStatus.classList.add('hidden');
-      els.chatAgentMeta.textContent = 'Click an agent card or desk to inspect live messages';
+      els.chatAgentMeta.textContent = t('chat.selectHint');
       els.chatHeaderTags.replaceChildren();
       els.chatInput.disabled = true;
       els.chatSendBtn.disabled = true;
-      els.chatInput.placeholder = 'Select an agent first...';
+      els.chatInput.placeholder = t('chat.selectFirst');
       updateQuickPromptBar();
       return;
     }
@@ -1586,8 +1759,8 @@
     els.chatAvatar.textContent = getInitials(agent.name);
     els.chatAgentName.textContent = agent.name || agent.id;
     els.chatAgentStatus.className = `status-badge ${status.toLowerCase()}`;
-    els.chatAgentStatus.textContent = status;
-    els.chatAgentMeta.textContent = agent.role || 'Agent';
+    els.chatAgentStatus.textContent = t(`status.${status.toLowerCase()}`);
+    els.chatAgentMeta.textContent = agent.role || t('common.agent');
 
     const tagsFrag = document.createDocumentFragment();
     if (agent.model) {
@@ -1611,7 +1784,7 @@
     const hdrModelBtn = document.createElement('button');
     hdrModelBtn.type = 'button';
     hdrModelBtn.className = 'btn-agent-model';
-    hdrModelBtn.textContent = '⚙ Modell & Fallback';
+    hdrModelBtn.textContent = t('chat.modelFallback');
     hdrModelBtn.addEventListener('click', () => openAgentModelModal(agent.id));
     tagsFrag.appendChild(hdrModelBtn);
     els.chatHeaderTags.replaceChildren(tagsFrag);
@@ -1619,7 +1792,7 @@
     const sending = state.sendingAgents.has(agent.id);
     els.chatInput.disabled = false;
     els.chatSendBtn.disabled = sending;
-    els.chatInput.placeholder = `Message ${agent.name || agent.id}... (Enter to send)`;
+    els.chatInput.placeholder = t('chat.messageTo', { name: agent.name || agent.id });
     updateQuickPromptBar();
   }
 
@@ -1628,7 +1801,7 @@
     if (!agent) {
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
-      empty.textContent = 'Select an agent to view its live conversation and tool calls.';
+      empty.textContent = t('chat.emptyNoAgent');
       els.chatMessages.replaceChildren(empty);
       return;
     }
@@ -1640,7 +1813,7 @@
     if (messages.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
-      empty.textContent = `No messages yet for ${agent.name || agent.id}. Send a prompt below to start.`;
+      empty.textContent = t('chat.emptyAgent', { name: agent.name || agent.id });
       container.replaceChildren(empty);
       return;
     }
@@ -1656,7 +1829,7 @@
         meta.className = 'msg-meta';
         const tag = document.createElement('span');
         tag.className = 'msg-sender-tag';
-        tag.textContent = sender === 'user' ? 'You' : sender === 'agent' ? (agent.name || 'Agent') : 'Tool';
+        tag.textContent = sender === 'user' ? t('chat.you') : sender === 'agent' ? (agent.name || t('common.agent')) : t('common.tool');
         meta.appendChild(tag);
         if (msg.ts) {
           const time = document.createElement('span');
@@ -1672,7 +1845,12 @@
       item.appendChild(bubble);
       if (msg.explain) {
         const box = makeEl('div', 'error-explain');
-        box.append(makeEl('strong', '', `${msg.explain.code} — ${msg.explain.title}`), makeEl('span', '', msg.explain.text));
+        const { code, title, text: explanation } = msg.explain;
+        const known = window.I18N.has(`err.${code}.title`);
+        box.append(
+          makeEl('strong', '', `${code} — ${known ? t(`err.${code}.title`) : title}`),
+          makeEl('span', '', known ? t(`err.${code}.text`) : explanation),
+        );
         item.appendChild(box);
       }
       if (msg.error && msg.id) item.appendChild(buildReportButton(agent.id, msg.id));
@@ -1691,7 +1869,7 @@
     if (state.activities.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'list-empty';
-      empty.textContent = 'Waiting for hook events, tool calls, and prompts...';
+      empty.textContent = t('activity.empty');
       els.activityList.replaceChildren(empty);
       return;
     }
@@ -1714,7 +1892,7 @@
 
       const who = document.createElement('span');
       who.className = 'activity-agent';
-      who.textContent = act.agent_name || act.agent_id || act.type || 'System';
+      who.textContent = act.agent_name || act.agent_id || act.type || t('activity.system');
       top.appendChild(who);
 
       const time = document.createElement('span');
@@ -1740,7 +1918,7 @@
     if (state.worktrees.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'list-empty';
-      empty.textContent = 'No Git worktrees detected for the current project path.';
+      empty.textContent = t('worktree.empty');
       els.worktreeList.replaceChildren(empty);
       return;
     }
@@ -1757,7 +1935,7 @@
       branch.className = 'wt-branch';
       branch.appendChild(svgIcon('<line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" />', 12));
       const bText = document.createElement('span');
-      bText.textContent = wt.branch || '(detached)';
+      bText.textContent = wt.branch || t('worktree.detached');
       branch.appendChild(bText);
 
       const badges = document.createElement('div');
@@ -1779,7 +1957,7 @@
 
       const dirtyB = document.createElement('span');
       dirtyB.className = `wt-badge ${wt.dirty ? 'dirty' : 'clean'}`;
-      dirtyB.textContent = wt.dirty ? 'dirty' : 'clean';
+      dirtyB.textContent = wt.dirty ? t('worktree.dirty') : t('worktree.clean');
       badges.appendChild(dirtyB);
 
       top.appendChild(branch);
@@ -1802,7 +1980,7 @@
     const parentFrag = document.createDocumentFragment();
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
-    noneOpt.textContent = 'None (Root Agent)';
+    noneOpt.textContent = t('modal.rootAgent');
     parentFrag.appendChild(noneOpt);
 
     for (const agent of state.agents.values()) {
@@ -1836,7 +2014,7 @@
 
     const header = document.createElement('div');
     header.className = 'preset-menu-header';
-    header.textContent = '1-Click Team Launch → Agentorium';
+    header.textContent = t('preset.header');
     frag.appendChild(header);
 
     for (const preset of TEAM_PRESETS) {
@@ -1857,12 +2035,12 @@
 
       const countEl = document.createElement('span');
       countEl.className = 'preset-option-count';
-      countEl.textContent = `${preset.agents.length} agents`;
+      countEl.textContent = t('preset.count', { count: preset.agents.length });
       top.appendChild(countEl);
 
       const descEl = document.createElement('div');
       descEl.className = 'preset-option-desc';
-      descEl.textContent = preset.description;
+      descEl.textContent = t(preset.descriptionKey);
 
       const membersEl = document.createElement('div');
       membersEl.className = 'preset-option-members';
@@ -1908,8 +2086,6 @@
     }
   }
 
-  /* -------------------- Actions -------------------- */
-
   async function resolvePermission(requestId, decision) {
     if (state.resolvingPerms.has(requestId)) return;
     state.resolvingPerms.add(requestId);
@@ -1928,11 +2104,11 @@
         state.permissions.set(requestId, existing);
       }
       showToast(
-        decision === 'allow' ? 'Permission approved — agent unblocked.' : 'Permission denied — agent paused.',
+        decision === 'allow' ? t('perm.approved') : t('perm.denied'),
         decision === 'allow' ? 'success' : 'warning'
       );
     } catch (err) {
-      showToast(`Failed to resolve permission: ${err.message}`, 'error');
+      showToast(t('perm.resolveFailed', { error: err.message }), 'error');
     } finally {
       state.resolvingPerms.delete(requestId);
       renderPermissions();
@@ -1952,10 +2128,10 @@
         method: 'POST',
         body: JSON.stringify({ agent_id: agentId, prompt: clean }),
       });
-      showToast(`Prompt dispatched to ${state.agents.get(agentId)?.name || agentId}`, 'info', 2200);
+      showToast(t('prompt.sent', { name: state.agents.get(agentId)?.name || agentId }), 'info', 2200);
       return true;
     } catch (err) {
-      showToast(`Prompt failed: ${err.message}`, 'error');
+      showToast(t('prompt.failed', { error: err.message }), 'error');
       return false;
     } finally {
       state.sendingAgents.delete(agentId);
@@ -1984,9 +2160,9 @@
         updateModalDatalists();
       }
       syncVisualRenderers();
-      showToast('Project directory updated', 'success');
+      showToast(t('project.updated'), 'success');
     } catch (err) {
-      showToast(`Invalid project path: ${err.message}`, 'error');
+      showToast(t('project.invalid', { error: err.message }), 'error');
     } finally {
       els.btnSetProject.disabled = false;
     }
@@ -1998,9 +2174,9 @@
       await apiFetch('/api/demo/start', { method: 'POST' });
       state.demoRunning = true;
       renderCountersAndDemo();
-      showToast('Demo Raj Elindítva — watch the swarm & approval prompt!', 'success');
+      showToast(t('demo.started'), 'success');
     } catch (err) {
-      showToast(`Failed to start demo: ${err.message}`, 'error');
+      showToast(t('demo.startFailed', { error: err.message }), 'error');
       renderCountersAndDemo();
     }
   }
@@ -2011,9 +2187,9 @@
       await apiFetch('/api/demo/stop', { method: 'POST' });
       state.demoRunning = false;
       renderCountersAndDemo();
-      showToast('Demo swarm stopped.', 'info');
+      showToast(t('demo.stopped'), 'info');
     } catch (err) {
-      showToast(`Failed to stop demo: ${err.message}`, 'error');
+      showToast(t('demo.stopFailed', { error: err.message }), 'error');
     } finally {
       els.btnDemoStop.disabled = false;
     }
@@ -2021,6 +2197,7 @@
 
   async function clearSession() {
     if (!els.btnClearSession) return;
+    if (!window.confirm(t('session.clearConfirm'))) return;
     els.btnClearSession.disabled = true;
     try {
       await apiFetch('/api/state/reset', { method: 'POST' });
@@ -2031,9 +2208,9 @@
       state.demoRunning = false;
       state.drafts.clear();
       renderAll();
-      showToast('Session cleared — ready for a fresh launch.', 'info');
+      showToast(t('session.cleared'), 'info');
     } catch (err) {
-      showToast(`Failed to clear session: ${err.message}`, 'error');
+      showToast(t('session.clearFailed', { error: err.message }), 'error');
     } finally {
       els.btnClearSession.disabled = false;
     }
@@ -2060,9 +2237,9 @@
       }
       switchTab('mission');
       const count = (res && typeof res.count === 'number') ? res.count : preset.agents.length;
-      showToast(`Deployed "${preset.name}" (${count} agents) to Agentorium.`, 'success');
+      showToast(t('preset.deployed', { name: preset.name, count }), 'success');
     } catch (err) {
-      showToast(`Team deploy failed: ${err.message}`, 'error');
+      showToast(t('preset.failed', { error: err.message }), 'error');
     } finally {
       state.deployingTeam = false;
       renderTeamPresetMenu();
@@ -2077,9 +2254,9 @@
       state.pool = (data && data.pool) ? data.pool : (data || {});
       renderPool();
       syncVisualRenderers();
-      if (!silent) showToast('Provider pool status refreshed.', 'info', 1800);
+      if (!silent) showToast(t('pool.refreshed'), 'info', 1800);
     } catch (err) {
-      if (!silent) showToast(`Pool refresh failed: ${err.message}`, 'error');
+      if (!silent) showToast(t('pool.refreshFailed', { error: err.message }), 'error');
     } finally {
       if (!silent) window.setTimeout(() => els.btnRefreshPool.classList.remove('spinning'), 300);
     }
@@ -2092,9 +2269,9 @@
       state.worktrees = Array.isArray(data) ? data : (Array.isArray(data?.worktrees) ? data.worktrees : []);
       renderWorktrees();
       updateModalDatalists();
-      showToast('Git worktrees refreshed.', 'info', 1800);
+      showToast(t('worktree.refreshed'), 'info', 1800);
     } catch (err) {
-      showToast(`Worktrees refresh failed: ${err.message}`, 'error');
+      showToast(t('worktree.refreshFailed', { error: err.message }), 'error');
     } finally {
       window.setTimeout(() => els.btnRefreshWorktrees.classList.remove('spinning'), 300);
     }
@@ -2102,22 +2279,21 @@
 
   async function openNewAgentModal() {
     updateModalDatalists();
+    openDialog(els.agentModal, closeNewAgentModal);
     els.agentModal.classList.remove('hidden');
+    document.getElementById('agent-name')?.focus();
     await loadModelsCatalog();
     const groups = (settingsState.catalog && settingsState.catalog.groups) || [];
     const defRoute = (settingsState.catalog && settingsState.catalog.routing && settingsState.catalog.routing.primary) || '';
-    populateRouteSelect(els.agentRoutePrimary, groups, defRoute, { allowEmpty: true, emptyLabel: 'Alapértelmezett (CCR)' });
-    populateRouteSelect(els.agentRouteFb1, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.agentRouteFb2, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.agentRouteFb3, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    window.setTimeout(() => {
-      const nameInput = document.getElementById('agent-name');
-      if (nameInput) nameInput.focus();
-    }, 30);
+    populateRouteSelect(els.agentRoutePrimary, groups, defRoute, { allowEmpty: true, emptyLabel: t('modal.defaultCcr') });
+    populateRouteSelect(els.agentRouteFb1, groups, '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.agentRouteFb2, groups, '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.agentRouteFb3, groups, '', { allowEmpty: true, emptyLabel: t('common.none') });
   }
 
   function closeNewAgentModal() {
     els.agentModal.classList.add('hidden');
+    releaseDialog(els.agentModal);
   }
 
   async function submitNewAgent(e) {
@@ -2156,18 +2332,16 @@
       document.getElementById('agent-provider').value = 'CLIProxyAPI #1';
       closeNewAgentModal();
       renderAll();
-      showToast(`Agent "${payload.name}" spawned.`, 'success');
+      showToast(t('modal.spawned', { name: payload.name }), 'success');
       if (state.activeTab !== 'mission') {
         switchTab('mission');
       }
     } catch (err) {
-      showToast(`Failed to spawn agent: ${err.message}`, 'error');
+      showToast(t('modal.spawnFailed', { error: err.message }), 'error');
     } finally {
       els.btnSubmitAgent.disabled = false;
     }
   }
-
-  /* -------------------- Tabs -------------------- */
 
   function switchTab(tabName) {
     if (!els.tabViews[tabName]) return;
@@ -2178,6 +2352,7 @@
       const isActive = btn.dataset.tab === tabName;
       btn.classList.toggle('active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.tabIndex = isActive ? 0 : -1;
     }
 
     for (const [name, view] of Object.entries(els.tabViews)) {
@@ -2195,13 +2370,18 @@
     }
   }
 
-  /* -------------------- SSE Connection -------------------- */
-
-  function setSseStatus(connected, label) {
+  function setSseStatus(connected) {
     state.sseConnected = connected;
+    state.sseKnown = true;
     els.sseIndicator.classList.toggle('connected', connected);
     els.sseIndicator.classList.toggle('reconnecting', !connected);
-    els.sseLabel.textContent = label || (connected ? 'Connected' : 'Reconnecting');
+    renderSseLabel();
+  }
+
+  function renderSseLabel() {
+    if (!els.sseLabel) return;
+    const key = !state.sseKnown ? 'sse.connecting' : state.sseConnected ? 'sse.connected' : 'sse.reconnecting';
+    els.sseLabel.textContent = t(key);
   }
 
   function handleSseEvent(type, rawData) {
@@ -2276,7 +2456,7 @@
         renderChatHeader();
         syncVisualRenderers();
         showToast(
-          `Approval needed: ${req.agent_name || req.agent_id || 'Agent'} wants ${req.tool_name || 'tool'}`,
+          t('perm.wants', { agent: req.agent_name || req.agent_id || t('common.agent'), tool: req.tool_name || t('common.tool') }),
           'warning',
           5000
         );
@@ -2365,7 +2545,7 @@
 
     es.onopen = () => {
       state.reconnectDelay = 1200;
-      setSseStatus(true, 'Connected');
+      setSseStatus(true);
     };
 
     const eventNames = [
@@ -2394,7 +2574,7 @@
     };
 
     es.onerror = () => {
-      setSseStatus(false, 'Reconnecting');
+      setSseStatus(false);
       es.close();
       state.eventSource = null;
       const delay = state.reconnectDelay;
@@ -2403,14 +2583,12 @@
     };
   }
 
-  /* -------------------- Settings Modal (OAuth Pool & API Keys) -------------------- */
-
   async function copyText(text, successMsg) {
     const val = String(text || '').trim();
     if (!val) return;
     try {
       await navigator.clipboard.writeText(val);
-      showToast(successMsg || 'Vágólapra másolva.', 'info', 2200);
+      showToast(successMsg || t('copy.done'), 'info', 2200);
     } catch {
       const ta = document.createElement('textarea');
       ta.value = val;
@@ -2420,9 +2598,9 @@
       ta.select();
       try {
         document.execCommand('copy');
-        showToast(successMsg || 'Vágólapra másolva.', 'info', 2200);
+        showToast(successMsg || t('copy.done'), 'info', 2200);
       } catch {
-        showToast('Nem sikerült másolni — jelöld ki kézzel.', 'warning');
+        showToast(t('copy.failed'), 'warning');
       }
       ta.remove();
     }
@@ -2447,6 +2625,7 @@
       const active = btn.dataset.settingsTab === target;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
     }
     if (els.settingsPaneOAuth) els.settingsPaneOAuth.classList.toggle('hidden', target !== 'oauth');
     if (els.settingsPaneApiKeys) els.settingsPaneApiKeys.classList.toggle('hidden', target !== 'apikeys');
@@ -2460,9 +2639,11 @@
 
   function openSettingsModal(initialTab = 'oauth') {
     if (!els.settingsModal) return;
+    openDialog(els.settingsModal, closeSettingsModal);
     settingsState.open = true;
     els.settingsModal.classList.remove('hidden');
     switchSettingsTab(initialTab);
+    els.btnCloseSettings?.focus();
     loadSettingsProviders();
     loadSettingsUsage(false);
     loadModelsCatalog().then(() => {
@@ -2470,10 +2651,15 @@
     });
   }
 
+  function priceText(item) {
+    const key = `pricing.${item.pricing}`;
+    return item.pricing && window.I18N.has(key) ? t(key) : (item.pricing_label || '');
+  }
+
   function populateRouteSelect(selectEl, groups, selectedValue = '', opts = {}) {
     if (!selectEl) return;
     const allowEmpty = opts.allowEmpty !== false;
-    const emptyLabel = opts.emptyLabel || 'Nincs';
+    const emptyLabel = opts.emptyLabel || t('common.none');
     selectEl.replaceChildren();
     if (allowEmpty) {
       const emptyOpt = document.createElement('option');
@@ -2484,11 +2670,12 @@
     let found = !selectedValue;
     for (const g of (groups || [])) {
       const og = document.createElement('optgroup');
-      og.label = g.label || g.group_id || 'Provider';
+      og.label = g.label || g.group_id || t('common.provider');
       for (const item of (g.options || [])) {
         const opt = document.createElement('option');
         opt.value = item.route;
-        opt.textContent = item.pricing_label ? `${item.model} [${item.pricing_label}]` : item.model;
+        const price = priceText(item);
+        opt.textContent = price ? `${item.model} [${price}]` : item.model;
         if (item.route === selectedValue) found = true;
         og.appendChild(opt);
       }
@@ -2497,7 +2684,7 @@
     if (selectedValue && !found) {
       const extra = document.createElement('option');
       extra.value = selectedValue;
-      extra.textContent = `${selectedValue} (jelenlegi)`;
+      extra.textContent = t('common.current', { value: selectedValue });
       selectEl.appendChild(extra);
     }
     selectEl.value = selectedValue || '';
@@ -2519,12 +2706,12 @@
     if (!st) return;
     const isNative = st.mode === 'native';
     els.claudeAppModeBadge.className = `pricing-badge ${isNative ? 'is-free' : 'is-freemium'}`;
-    els.claudeAppModeBadge.textContent = isNative ? 'Eredeti Claude' : 'CCR (3P Gateway)';
+    els.claudeAppModeBadge.textContent = isNative ? t('claude.nativeName') : t('claude.ccrName');
     els.btnClaudeModeNative.classList.toggle('active', isNative);
     els.btnClaudeModeCcr.classList.toggle('active', !isNative);
     if (els.claudeAppModeHint) {
       if (st.claude_desktop_running) {
-        els.claudeAppModeHint.textContent = 'A Claude Desktop jelenleg fut — módváltás után zárd be teljesen (a tálcáról is), majd indítsd újra, hogy a modelllista frissüljön.';
+        els.claudeAppModeHint.textContent = t('claude.running');
         els.claudeAppModeHint.classList.remove('hidden');
       } else {
         els.claudeAppModeHint.textContent = '';
@@ -2552,11 +2739,11 @@
       renderRoutingTab();
       const running = Boolean(res.claude_app_mode && res.claude_app_mode.claude_desktop_running);
       const baseMsg = mode === 'native'
-        ? 'Eredeti Claude mód aktiválva — a rendes Claude alkalmazás visszakapja a beépített modelleket.'
-        : 'CCR (3P Gateway) mód aktiválva — a Claude Desktop a CCR modelllistáját fogja használni.';
-      showToast(running ? `${baseMsg} Zárd be és indítsd újra a Claude Desktopot!` : baseMsg, 'success');
+        ? t('claude.nativeOn')
+        : t('claude.ccrOn');
+      showToast(running ? `${baseMsg} ${t('claude.restartHint')}` : baseMsg, 'success');
     } catch (err) {
-      showToast(`Módváltás sikertelen: ${err.message}`, 'error');
+      showToast(t('claude.switchFailed', { error: err.message }), 'error');
     } finally {
       els.btnClaudeModeNative.disabled = false;
       els.btnClaudeModeCcr.disabled = false;
@@ -2569,12 +2756,12 @@
     renderClaudeAppMode(cat.claude_app_mode);
     const groups = cat.groups || [];
     const r = cat.routing || {};
-    populateRouteSelect(els.routeGlobalPrimary, groups, r.primary || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
-    populateRouteSelect(els.routeGlobalThink, groups, r.think || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
-    populateRouteSelect(els.routeGlobalFb1, groups, r.fallback1 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.routeGlobalFb2, groups, r.fallback2 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.routeGlobalFb3, groups, r.fallback3 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.routeGlobalBg, groups, r.background || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
+    populateRouteSelect(els.routeGlobalPrimary, groups, r.primary || '', { allowEmpty: true, emptyLabel: t('common.automatic') });
+    populateRouteSelect(els.routeGlobalThink, groups, r.think || '', { allowEmpty: true, emptyLabel: t('common.automatic') });
+    populateRouteSelect(els.routeGlobalFb1, groups, r.fallback1 || '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.routeGlobalFb2, groups, r.fallback2 || '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.routeGlobalFb3, groups, r.fallback3 || '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.routeGlobalBg, groups, r.background || '', { allowEmpty: true, emptyLabel: t('common.automatic') });
 
     if (!els.settingsAgentsRoutingList) return;
     els.settingsAgentsRoutingList.replaceChildren();
@@ -2582,7 +2769,7 @@
     if (agents.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'accounts-empty-card';
-      empty.textContent = 'Jelenleg nincs aktív agent. A fenti Fő Agent beállítás minden új munkamenetre érvényes lesz.';
+      empty.textContent = t('routing.noAgents');
       els.settingsAgentsRoutingList.appendChild(empty);
       return;
     }
@@ -2600,7 +2787,7 @@
       nameEl.textContent = a.name || a.id;
       const badge = document.createElement('span');
       badge.className = 'account-provider-badge';
-      badge.textContent = a.route_primary_label || `${a.model || 'default'} (${a.provider || 'CCR'})`;
+      badge.textContent = a.route_primary_label || `${a.model || t('routing.defaultModel')} (${a.provider || 'CCR'})`;
       top.append(nameEl, badge);
       const chainParts = [
         a.route_fallback_1 ? `FB1: ${a.route_fallback_1_label || a.route_fallback_1}` : '',
@@ -2609,13 +2796,13 @@
       ].filter(Boolean);
       const sub = document.createElement('div');
       sub.className = 'fallback-chain-line';
-      sub.textContent = chainParts.length > 0 ? chainParts.join('  →  ') : 'Fallback: globális CCR lánc';
+      sub.textContent = chainParts.length > 0 ? chainParts.join('  →  ') : t('routing.globalChain');
       main.append(top, sub);
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn btn-secondary btn-xs';
-      editBtn.textContent = 'Beállítás';
+      editBtn.textContent = t('routing.configure');
       editBtn.addEventListener('click', () => openAgentModelModal(a.id));
       headRow.append(main, editBtn);
       card.appendChild(headRow);
@@ -2627,7 +2814,7 @@
     e.preventDefault();
     if (!els.btnSaveRouting) return;
     els.btnSaveRouting.disabled = true;
-    els.btnSaveRouting.textContent = 'Alkalmazás...';
+    els.btnSaveRouting.textContent = t('routing.applying');
     try {
       const payload = await apiFetch('/api/settings/routing', {
         method: 'POST',
@@ -2642,12 +2829,12 @@
       });
       settingsState.catalog = payload;
       renderRoutingTab();
-      showToast('Fő Agent és globális CCR routing frissítve!', 'success');
+      showToast(t('routing.saved'), 'success');
     } catch (err) {
-      showToast(`Routing mentése sikertelen: ${err.message}`, 'error');
+      showToast(t('routing.saveFailed', { error: err.message }), 'error');
     } finally {
       els.btnSaveRouting.disabled = false;
-      els.btnSaveRouting.textContent = 'Mentés & CCR alkalmazás';
+      els.btnSaveRouting.textContent = t('routing.saveApply');
     }
   }
 
@@ -2656,7 +2843,7 @@
     if (!agent || !els.agentModelModal) return;
     settingsState.editingAgentId = agentId;
     if (els.agentModelModalSub) {
-      els.agentModelModalSub.textContent = `${agent.name || agentId} · ${agent.role || 'Agent'}`;
+      els.agentModelModalSub.textContent = `${agent.name || agentId} · ${agent.role || t('common.agent')}`;
     }
     if (els.agentCfgSyncGlobalWrap) {
       els.agentCfgSyncGlobalWrap.classList.toggle('hidden', agentId !== 'pm');
@@ -2664,17 +2851,20 @@
     if (els.agentCfgSyncGlobal) {
       els.agentCfgSyncGlobal.checked = agentId === 'pm';
     }
+    openDialog(els.agentModelModal, closeAgentModelModal);
     els.agentModelModal.classList.remove('hidden');
+    els.agentCfgPrimary?.focus();
     await loadModelsCatalog();
     const groups = (settingsState.catalog && settingsState.catalog.groups) || [];
-    populateRouteSelect(els.agentCfgPrimary, groups, agent.route_primary || '', { allowEmpty: true, emptyLabel: 'Alapértelmezett (CCR)' });
-    populateRouteSelect(els.agentCfgFb1, groups, agent.route_fallback_1 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.agentCfgFb2, groups, agent.route_fallback_2 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
-    populateRouteSelect(els.agentCfgFb3, groups, agent.route_fallback_3 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.agentCfgPrimary, groups, agent.route_primary || '', { allowEmpty: true, emptyLabel: t('modal.defaultCcr') });
+    populateRouteSelect(els.agentCfgFb1, groups, agent.route_fallback_1 || '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.agentCfgFb2, groups, agent.route_fallback_2 || '', { allowEmpty: true, emptyLabel: t('common.none') });
+    populateRouteSelect(els.agentCfgFb3, groups, agent.route_fallback_3 || '', { allowEmpty: true, emptyLabel: t('common.none') });
   }
 
   function closeAgentModelModal() {
     if (els.agentModelModal) els.agentModelModal.classList.add('hidden');
+    releaseDialog(els.agentModelModal);
     settingsState.editingAgentId = '';
   }
 
@@ -2704,9 +2894,9 @@
         await loadModelsCatalog();
         renderRoutingTab();
       }
-      showToast('Agent modell és fallback lánc mentve.', 'success');
+      showToast(t('agentModel.saved'), 'success');
     } catch (err) {
-      showToast(`Mentés sikertelen: ${err.message}`, 'error');
+      showToast(t('save.failed', { error: err.message }), 'error');
     } finally {
       els.btnSubmitAgentModel.disabled = false;
     }
@@ -2719,10 +2909,16 @@
     settingsState.open = false;
     els.settingsModal.classList.add('hidden');
     stopOAuthPolling();
+    const setup = byId('onboarding');
+    const resumeSetup = Boolean(setup && setup.classList.contains('hidden'));
+    if (resumeSetup) setup.classList.remove('hidden');
+    releaseDialog(els.settingsModal);
+    if (resumeSetup) refreshWizard(true).catch(() => {});
   }
 
   function renderOAuthJobBanner(job) {
     if (!els.oauthJobBanner) return;
+    settingsState.oauthJob = job;
     if (!job || !job.status || job.status === 'idle') {
       els.oauthJobBanner.classList.add('hidden');
       return;
@@ -2731,18 +2927,11 @@
     els.oauthJobBanner.classList.toggle('is-success', job.status === 'success');
     els.oauthJobBanner.classList.toggle('is-error', job.status === 'error');
 
-    const statusLabels = {
-      starting: 'Indítás...',
-      waiting: 'Várakozás a jóváhagyásra...',
-      success: 'Sikeres belépés!',
-      error: 'Hiba történt',
-      cancelled: 'Megszakítva',
-    };
     const label = job.provider_label || job.provider || 'OAuth';
     const customPart = job.account_name ? ` · ${job.account_name}` : '';
-    const modeLabel = job.mode === 'device' ? 'Device Code' : job.mode === 'no_browser' ? 'Inkognitó URL' : 'Böngésző';
+    const modeLabel = t(`oauth.mode.${job.mode === 'device' ? 'device' : job.mode === 'no_browser' ? 'incognito' : 'browser'}`);
     els.oauthJobTitle.textContent = `${label}${customPart} (${modeLabel})`;
-    els.oauthJobStatusPill.textContent = statusLabels[job.status] || job.status;
+    els.oauthJobStatusPill.textContent = window.I18N.has(`oauth.status.${job.status}`) ? t(`oauth.status.${job.status}`) : job.status;
 
     const active = job.status === 'starting' || job.status === 'waiting';
     els.btnOAuthCancel.classList.toggle('hidden', !active);
@@ -2768,27 +2957,28 @@
 
     if (job.status === 'success') {
       els.oauthJobMsg.textContent = job.saved_file
-        ? `Elmentve: ${job.saved_file} · CCR szinkronizálva.`
-        : 'Token elmentve és CCR szinkronizálva.';
+        ? t('oauth.savedFile', { file: job.saved_file })
+        : t('oauth.saved');
     } else if (job.status === 'error') {
-      els.oauthJobMsg.textContent = job.error || 'Sikertelen OAuth bejelentkezés.';
+      els.oauthJobMsg.textContent = job.error || t('oauth.failed');
     } else if (job.status === 'cancelled') {
-      els.oauthJobMsg.textContent = 'A bejelentkezési folyamat leállítva.';
+      els.oauthJobMsg.textContent = t('oauth.stopped');
     } else {
       const logs = Array.isArray(job.logs) ? job.logs : [];
-      els.oauthJobMsg.textContent = logs.length > 0 ? logs[logs.length - 1] : 'Várakozás a CLIProxyAPI válaszára...';
+      els.oauthJobMsg.textContent = logs.length > 0 ? logs[logs.length - 1] : t('oauth.waitingProxy');
     }
   }
 
   function renderLiveModelsStrip(models) {
     if (!els.settingsLiveModels || !els.settingsLiveModelsCount) return;
     const list = Array.isArray(models) ? models : [];
+    settingsState.liveModels = list;
     els.settingsLiveModelsCount.textContent = String(list.length);
     els.settingsLiveModels.replaceChildren();
     if (list.length === 0) {
       const empty = document.createElement('span');
       empty.className = 'provider-account-empty';
-      empty.textContent = 'Nincs aktív CLIProxyAPI modell (adj hozzá egy fiókot a + New Account gombbal).';
+      empty.textContent = t('oauth.noLiveModels');
       els.settingsLiveModels.appendChild(empty);
       return;
     }
@@ -2821,9 +3011,9 @@
     const sameDay = dt.toDateString() === now.toDateString();
     try {
       if (sameDay) {
-        return dt.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
+        return dt.toLocaleTimeString(window.I18N.locale, { hour: '2-digit', minute: '2-digit' });
       }
-      return dt.toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return dt.toLocaleString(window.I18N.locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     } catch {
       return '';
     }
@@ -2836,7 +3026,7 @@
     if (!usageEntry) {
       const line = document.createElement('div');
       line.className = 'usage-ccr-line';
-      line.textContent = loading ? 'Keretek lekérdezése...' : 'Keretadat még nem töltődött be.';
+      line.textContent = loading ? t('usage.loading') : t('usage.notLoaded');
       wrap.appendChild(line);
       return wrap;
     }
@@ -2863,7 +3053,7 @@
       const detail = document.createElement('span');
       detail.className = 'usage-meter-detail';
       const rst = formatResetTime(m.resets_at);
-      detail.textContent = `${m.detail || `${remPct}% maradt`}${rst ? ` · reset: ${rst}` : ''}`;
+      detail.textContent = `${m.detail || t('usage.remaining', { pct: remPct })}${rst ? ` · ${t('usage.reset', { time: rst })}` : ''}`;
       head.append(lbl, detail);
 
       const track = document.createElement('div');
@@ -2881,7 +3071,7 @@
     if (usageEntry.error) {
       const err = document.createElement('div');
       err.className = 'usage-error-line';
-      err.textContent = `Kvóta lekérdezés sikertelen: ${usageEntry.error}`;
+      err.textContent = t('usage.queryFailed', { error: usageEntry.error });
       wrap.appendChild(err);
     } else if (usageEntry.note && meters.length === 0 && !usageEntry.summary) {
       const note = document.createElement('div');
@@ -2898,7 +3088,12 @@
       const costPart = todayCost > 0.0001 ? ` · $${todayCost.toFixed(4)}` : '';
       const ccrLine = document.createElement('div');
       ccrLine.className = 'usage-ccr-line';
-      ccrLine.textContent = `CCR ma: ${todayReq} kérés · ${todayTok} token${costPart} (összesen: ${totalReq} kérés)`;
+      ccrLine.textContent = t('usage.ccrLine', {
+        requests: todayReq.toLocaleString(window.I18N.locale),
+        tokens: todayTok,
+        cost: costPart,
+        total: totalReq.toLocaleString(window.I18N.locale),
+      });
       wrap.appendChild(ccrLine);
     }
 
@@ -2910,7 +3105,7 @@
     settingsState.usageLoading = true;
     if (els.btnRefreshUsage) {
       els.btnRefreshUsage.disabled = true;
-      els.btnRefreshUsage.textContent = 'Frissítés...';
+      els.btnRefreshUsage.textContent = t('usage.refreshing');
     }
     try {
       const payload = await apiFetch(`/api/settings/usage${forceRefresh ? '?refresh=1' : ''}`);
@@ -2923,17 +3118,17 @@
         renderConfiguredApis(settingsState.data.configured_apis || []);
       }
       if (forceRefresh) {
-        showToast('Keretek frissítve.', 'success', 2000);
+        showToast(t('usage.refreshed'), 'success', 2000);
       }
     } catch (err) {
       if (forceRefresh) {
-        showToast(`Keretek frissítése sikertelen: ${err.message}`, 'error');
+        showToast(t('usage.refreshFailed', { error: err.message }), 'error');
       }
     } finally {
       settingsState.usageLoading = false;
       if (els.btnRefreshUsage) {
         els.btnRefreshUsage.disabled = false;
-        els.btnRefreshUsage.textContent = 'Keretek frissítése';
+        els.btnRefreshUsage.textContent = t('usage.refresh');
       }
     }
   }
@@ -2950,11 +3145,11 @@
       const empty = document.createElement('div');
       empty.className = 'accounts-empty-card';
       const txt = document.createElement('div');
-      txt.textContent = 'Még nincs csatlakoztatott OAuth fiók.';
+      txt.textContent = t('accounts.empty');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-primary btn-sm';
-      btn.textContent = '+ New Account';
+      btn.textContent = t('accounts.new');
       btn.addEventListener('click', openAddAccountModal);
       empty.append(txt, btn);
       els.accountsList.appendChild(empty);
@@ -3004,14 +3199,14 @@
       const renameBtn = document.createElement('button');
       renameBtn.type = 'button';
       renameBtn.className = 'btn btn-ghost btn-xs';
-      renameBtn.textContent = 'Átnevezés';
+      renameBtn.textContent = t('accounts.rename');
       renameBtn.addEventListener('click', () => renameOAuthAccount(acc));
 
       const switchBtn = document.createElement('button');
       switchBtn.type = 'button';
       switchBtn.className = 'btn btn-secondary btn-xs';
-      switchBtn.title = 'Leválasztás és belépés másik fiókkal';
-      switchBtn.textContent = 'Fiókcsere';
+      switchBtn.title = t('accounts.switchTitle');
+      switchBtn.textContent = t('accounts.switch');
       switchBtn.addEventListener('click', () => {
         switchOAuthAccount(acc.filename, acc.provider, acc.switch_mode || 'no_browser', acc.custom_name || '');
       });
@@ -3019,8 +3214,8 @@
       const logoutBtn = document.createElement('button');
       logoutBtn.type = 'button';
       logoutBtn.className = 'btn btn-danger btn-xs';
-      logoutBtn.title = 'Fiók leválasztása és token törlése';
-      logoutBtn.textContent = 'Kijelentkezés';
+      logoutBtn.title = t('accounts.logoutTitle');
+      logoutBtn.textContent = t('accounts.logout');
       logoutBtn.addEventListener('click', () => deleteOAuthAccount(acc.filename, acc.display_name || acc.filename));
 
       btns.append(renameBtn, switchBtn, logoutBtn);
@@ -3042,11 +3237,11 @@
       const empty = document.createElement('div');
       empty.className = 'accounts-empty-card';
       const txt = document.createElement('div');
-      txt.textContent = 'Még nincs felvett API szolgáltató.';
+      txt.textContent = t('api.empty');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-primary btn-sm';
-      btn.textContent = '+ Hozzáadás';
+      btn.textContent = t('api.addButton');
       btn.addEventListener('click', () => openAddApiModal(null));
       empty.append(txt, btn);
       els.apiEntriesList.appendChild(empty);
@@ -3069,13 +3264,13 @@
       top.className = 'account-card-top';
       const badge = document.createElement('span');
       badge.className = 'account-provider-badge';
-      badge.textContent = api.label || api.provider_id;
+      badge.textContent = api.provider_id === 'custom' ? t('api.customProvider') : (api.label || api.provider_id);
       top.appendChild(badge);
-      if (api.pricing_label) {
+      if (api.pricing_label || api.pricing) {
         const priceBadge = document.createElement('span');
         const pTier = ['free', 'freemium', 'paid', 'custom'].includes(api.pricing) ? api.pricing : 'custom';
         priceBadge.className = `pricing-badge is-${pTier}`;
-        priceBadge.textContent = api.pricing_label;
+        priceBadge.textContent = priceText(api);
         top.appendChild(priceBadge);
       }
       if (api.custom_label) {
@@ -3104,13 +3299,13 @@
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn btn-secondary btn-xs';
-      editBtn.textContent = 'Szerkesztés';
+      editBtn.textContent = t('common.edit');
       editBtn.addEventListener('click', () => openAddApiModal(api));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn btn-danger btn-xs';
-      delBtn.textContent = 'Törlés';
+      delBtn.textContent = t('common.delete');
       delBtn.addEventListener('click', () => deleteApiProvider(api));
 
       btns.append(editBtn, delBtn);
@@ -3126,9 +3321,9 @@
     const spec = providers.find((p) => p.id === providerId);
     const modes = spec && Array.isArray(spec.modes) ? spec.modes : ['browser'];
     const labels = {
-      browser: 'Böngésző megnyitása',
-      no_browser: 'Inkognitó / Link másolása (ajánlott több fiókhoz)',
-      device: 'Device Code (ajánlott több Codex fiókhoz)',
+      browser: t('add.mode.browser'),
+      no_browser: t('add.mode.noBrowser'),
+      device: t('add.mode.device'),
     };
     els.newAccountMode.replaceChildren();
     for (const m of modes) {
@@ -3155,20 +3350,23 @@
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = `provider-pick-tile${settingsState.selectedOAuthProvider === p.id ? ' selected' : ''}`;
+      tile.setAttribute('aria-pressed', settingsState.selectedOAuthProvider === p.id ? 'true' : 'false');
       const nm = document.createElement('span');
       nm.className = 'provider-pick-name';
       nm.textContent = p.short_label || p.label || p.id;
       const sub = document.createElement('span');
       sub.className = 'provider-pick-sub';
       const cnt = Array.isArray(p.accounts) ? p.accounts.length : 0;
-      sub.textContent = cnt > 0 ? `${cnt} aktív fiók` : 'OAuth belépés';
+      sub.textContent = cnt > 0 ? t('add.activeCount', { count: cnt }) : t('add.oauthSignIn');
       tile.append(nm, sub);
       tile.addEventListener('click', () => {
         settingsState.selectedOAuthProvider = p.id;
         for (const el of els.addAccountProviderGrid.querySelectorAll('.provider-pick-tile')) {
           el.classList.remove('selected');
+          el.setAttribute('aria-pressed', 'false');
         }
         tile.classList.add('selected');
+        tile.setAttribute('aria-pressed', 'true');
         updateAddAccountModeOptions(p.id);
       });
       els.addAccountProviderGrid.appendChild(tile);
@@ -3180,12 +3378,14 @@
     if (els.newAccountName) els.newAccountName.value = '';
     renderAddAccountProviderGrid();
     updateAddAccountModeOptions(settingsState.selectedOAuthProvider);
+    openDialog(els.addAccountModal, closeAddAccountModal);
     els.addAccountModal.classList.remove('hidden');
     if (els.newAccountName) els.newAccountName.focus();
   }
 
   function closeAddAccountModal() {
     if (els.addAccountModal) els.addAccountModal.classList.add('hidden');
+    releaseDialog(els.addAccountModal);
   }
 
   function updateAddApiExtraFields() {
@@ -3200,9 +3400,32 @@
     }
     if (els.newApiKey) {
       els.newApiKey.placeholder = settingsState.editingApiEntryId
-        ? 'Hagyd üresen, ha változatlan marad...'
-        : 'Illeszd be az API kulcsot...';
+        ? t('api.keyKeep')
+        : t('api.keyPlaceholder');
     }
+  }
+
+  function apiProviderText(p) {
+    const name = p.id === 'custom' ? t('api.customProvider') : p.label;
+    const price = priceText(p);
+    return price ? `${name} [${price}]` : name;
+  }
+
+  function relabelAddApiModal() {
+    const catalog = (settingsState.data && settingsState.data.api_catalog) || [];
+    for (const opt of els.newApiProvider.options) {
+      const spec = catalog.find((p) => p.id === opt.value);
+      if (spec) opt.textContent = apiProviderText(spec);
+    }
+    const editing = settingsState.editingApiEntry;
+    if (els.addApiTitle) {
+      els.addApiTitle.textContent = editing ? t('api.editTitle', { name: editing.label }) : t('api.addTitle');
+    }
+    if (els.btnSubmitAddApi) els.btnSubmitAddApi.textContent = editing ? t('common.save') : t('common.add');
+    if (els.btnToggleNewApiKey && els.newApiKey) {
+      els.btnToggleNewApiKey.textContent = els.newApiKey.type === 'text' ? t('common.hide') : t('common.show');
+    }
+    updateAddApiExtraFields();
   }
 
   function openAddApiModal(editEntry = null) {
@@ -3212,13 +3435,13 @@
     for (const p of catalog) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = p.pricing_label ? `${p.label} [${p.pricing_label}]` : p.label;
+      opt.textContent = apiProviderText(p);
       els.newApiProvider.appendChild(opt);
     }
 
     if (editEntry) {
       settingsState.editingApiEntryId = editEntry.entry_id || '';
-      if (els.addApiTitle) els.addApiTitle.textContent = `API szerkesztése — ${editEntry.label}`;
+      settingsState.editingApiEntry = editEntry;
       els.newApiProvider.value = editEntry.provider_id || catalog[0]?.id || '';
       els.newApiProvider.disabled = true;
       if (els.newApiLabel) els.newApiLabel.value = editEntry.custom_label || '';
@@ -3228,10 +3451,9 @@
       }
       if (els.newApiUrl) els.newApiUrl.value = editEntry.base_url || '';
       if (els.newApiModels) els.newApiModels.value = Array.isArray(editEntry.models) ? editEntry.models.join(', ') : '';
-      if (els.btnSubmitAddApi) els.btnSubmitAddApi.textContent = 'Mentés';
     } else {
       settingsState.editingApiEntryId = '';
-      if (els.addApiTitle) els.addApiTitle.textContent = 'API szolgáltató hozzáadása';
+      settingsState.editingApiEntry = null;
       els.newApiProvider.disabled = false;
       els.newApiProvider.value = catalog.find((p) => p.id === 'deepseek')?.id || catalog[0]?.id || '';
       if (els.newApiLabel) els.newApiLabel.value = '';
@@ -3241,15 +3463,16 @@
       }
       if (els.newApiUrl) els.newApiUrl.value = '';
       if (els.newApiModels) els.newApiModels.value = '';
-      if (els.btnSubmitAddApi) els.btnSubmitAddApi.textContent = 'Hozzáadás';
     }
-    if (els.btnToggleNewApiKey) els.btnToggleNewApiKey.textContent = 'Mutat';
-    updateAddApiExtraFields();
+    relabelAddApiModal();
+    openDialog(els.addApiModal, closeAddApiModal);
     els.addApiModal.classList.remove('hidden');
+    els.newApiKey?.focus();
   }
 
   function closeAddApiModal() {
     if (els.addApiModal) els.addApiModal.classList.add('hidden');
+    releaseDialog(els.addApiModal);
     settingsState.editingApiEntryId = '';
   }
 
@@ -3278,7 +3501,7 @@
       const payload = await apiFetch('/api/settings/providers');
       applySettingsPayload(payload);
     } catch (err) {
-      showToast(`Beállítások betöltése sikertelen: ${err.message}`, 'error');
+      showToast(t('settings.loadFailed', { error: err.message }), 'error');
     }
   }
 
@@ -3298,16 +3521,15 @@
         if (jobKey && jobKey !== settingsState.lastJobKey) {
           settingsState.lastJobKey = jobKey;
           if (job.status === 'success') {
-            showToast(`Sikeres OAuth belépés: ${job.account_name || job.provider_label || job.provider}`, 'success');
+            showToast(t('oauth.successToast', { name: job.account_name || job.provider_label || job.provider }), 'success');
           } else if (job.status === 'error') {
-            showToast(`OAuth hiba: ${job.error || 'Ismeretlen hiba'}`, 'error');
+            showToast(t('oauth.errorToast', { error: job.error || t('common.unknownError') }), 'error');
           }
           await loadSettingsProviders();
           refreshPool({ silent: true });
         }
       }
     } catch {
-      // ignore transient poll errors
     }
   }
 
@@ -3323,14 +3545,14 @@
       if (res.oauth_job && res.oauth_job.auth_url) {
         showToast(
           mode === 'no_browser'
-            ? 'Link elkészült! Másold be egy Inkognitó ablakba.'
-            : 'Hitelesítési oldal elindítva.',
+            ? t('oauth.linkReady')
+            : t('oauth.pageOpened'),
           'info',
           3200
         );
       }
     } catch (err) {
-      showToast(`OAuth indítási hiba: ${err.message}`, 'error');
+      showToast(t('oauth.startFailed', { error: err.message }), 'error');
     }
   }
 
@@ -3348,14 +3570,14 @@
       const res = await apiFetch('/api/settings/oauth/cancel', { method: 'POST', body: '{}' });
       stopOAuthPolling();
       renderOAuthJobBanner(res.oauth_job);
-      showToast('OAuth bejelentkezés megszakítva.', 'info');
+      showToast(t('oauth.cancelled'), 'info');
     } catch (err) {
-      showToast(`Megszakítás sikertelen: ${err.message}`, 'error');
+      showToast(t('oauth.cancelFailed', { error: err.message }), 'error');
     }
   }
 
   async function renameOAuthAccount(acc) {
-    const next = window.prompt('Add meg a fiók új elnevezését:', acc.custom_name || acc.display_name || '');
+    const next = window.prompt(t('accounts.renamePrompt'), acc.custom_name || acc.display_name || '');
     if (next === null) return;
     try {
       const payload = await apiFetch('/api/settings/oauth/rename', {
@@ -3363,16 +3585,16 @@
         body: JSON.stringify({ filename: acc.filename, name: next.trim() }),
       });
       applySettingsPayload(payload);
-      showToast('Fiók átnevezve.', 'success');
+      showToast(t('accounts.renamed'), 'success');
     } catch (err) {
-      showToast(`Átnevezés sikertelen: ${err.message}`, 'error');
+      showToast(t('accounts.renameFailed', { error: err.message }), 'error');
     }
   }
 
   async function deleteOAuthAccount(filename, label, opts = {}) {
     const skipConfirm = Boolean(opts.skipConfirm);
     if (!skipConfirm) {
-      const ok = window.confirm(`Biztosan kijelentkezel és leválasztod ezt a fiókot?\n\n${label || filename}`);
+      const ok = window.confirm(t('accounts.deleteConfirm', { name: label || filename }));
       if (!ok) return false;
     }
     try {
@@ -3383,11 +3605,11 @@
       applySettingsPayload(payload);
       refreshPool({ silent: true });
       if (!opts.silentToast) {
-        showToast(`Fiók leválasztva: ${label || filename}`, 'success');
+        showToast(t('accounts.disconnected', { name: label || filename }), 'success');
       }
       return true;
     } catch (err) {
-      showToast(`Leválasztás sikertelen: ${err.message}`, 'error');
+      showToast(t('accounts.disconnectFailed', { error: err.message }), 'error');
       return false;
     }
   }
@@ -3395,7 +3617,7 @@
   async function switchOAuthAccount(filename, provider, mode, customName = '') {
     const removed = await deleteOAuthAccount(filename, customName || filename, { skipConfirm: false, silentToast: true });
     if (!removed) return;
-    showToast('Fiók leválasztva — új belépés indítása...', 'info', 2200);
+    showToast(t('accounts.switching'), 'info', 2200);
     await startOAuthLogin(provider, mode, customName);
   }
 
@@ -3426,9 +3648,9 @@
       closeAddApiModal();
       applySettingsPayload(payload);
       refreshPool({ silent: true });
-      showToast('API szolgáltató mentve és CCR szinkronizálva.', 'success');
+      showToast(t('api.saved'), 'success');
     } catch (err) {
-      showToast(`Mentés sikertelen: ${err.message}`, 'error');
+      showToast(t('save.failed', { error: err.message }), 'error');
     } finally {
       settingsState.saving = false;
       if (els.btnSubmitAddApi) els.btnSubmitAddApi.disabled = false;
@@ -3436,7 +3658,7 @@
   }
 
   async function deleteApiProvider(api) {
-    const ok = window.confirm(`Biztosan törlöd ezt az API szolgáltatót?\n\n${api.custom_label || api.label}`);
+    const ok = window.confirm(t('api.deleteConfirm', { name: api.custom_label || api.label }));
     if (!ok) return;
     try {
       const payload = await apiFetch('/api/settings/api-providers/delete', {
@@ -3448,9 +3670,9 @@
       });
       applySettingsPayload(payload);
       refreshPool({ silent: true });
-      showToast(`API szolgáltató törölve: ${api.custom_label || api.label}`, 'success');
+      showToast(t('api.deleted', { name: api.custom_label || api.label }), 'success');
     } catch (err) {
-      showToast(`Törlés sikertelen: ${err.message}`, 'error');
+      showToast(t('api.deleteFailed', { error: err.message }), 'error');
     }
   }
 
@@ -3459,7 +3681,7 @@
     settingsState.syncing = true;
     if (els.btnSettingsSync) {
       els.btnSettingsSync.disabled = true;
-      els.btnSettingsSync.textContent = 'Szinkronizálás...';
+      els.btnSettingsSync.textContent = t('sync.busy');
     }
     try {
       const payload = await apiFetch('/api/settings/sync', { method: 'POST', body: '{}' });
@@ -3467,35 +3689,30 @@
       refreshPool({ silent: true });
       showToast(
         payload.sync && payload.sync.ccr_restarted
-          ? 'CCR szinkronizálva és újraindítva.'
-          : 'CCR konfiguráció szinkronizálva.',
+          ? t('sync.restarted')
+          : t('sync.done'),
         'success'
       );
     } catch (err) {
-      showToast(`Szinkronizálás sikertelen: ${err.message}`, 'error');
+      showToast(t('sync.failed', { error: err.message }), 'error');
     } finally {
       settingsState.syncing = false;
       if (els.btnSettingsSync) {
         els.btnSettingsSync.disabled = false;
-        els.btnSettingsSync.textContent = 'CCR Szinkronizálás';
+        els.btnSettingsSync.textContent = t('sync.button');
       }
     }
   }
 
-  /* -------------------- Event Wiring -------------------- */
-
   function bindEvents() {
-    // Primary 2-tab switcher
     for (const btn of els.tabBtns) {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     }
 
-    // Center Stage 3-way visual mode switcher
     for (const btn of els.modeBtns) {
       btn.addEventListener('click', () => setVisualMode(btn.dataset.visualMode, { persist: true }));
     }
 
-    // Claw3D overlay & toolbar controls
     if (els.btnClaw3dStart) {
       els.btnClaw3dStart.addEventListener('click', () => startClaw3d(true));
     }
@@ -3513,7 +3730,6 @@
       });
     }
 
-    // Two-way postMessage sync with embedded Claw3D 3D Office
     window.addEventListener('message', (e) => {
       if (!e || !e.data || typeof e.data !== 'object') return;
       if (e.data.type !== 'mc:select_agent' || !e.data.agentId) return;
@@ -3526,7 +3742,6 @@
       selectAgent(String(e.data.agentId), { fromClaw3d: true });
     });
 
-    // Dock sub-tabs
     for (const btn of els.dockTabs) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.dock;
@@ -3535,17 +3750,16 @@
           const active = t === btn;
           t.classList.toggle('active', active);
           t.setAttribute('aria-selected', active ? 'true' : 'false');
+          t.tabIndex = active ? 0 : -1;
         }
       });
     }
 
-    // Project directory form
     els.projectForm.addEventListener('submit', (e) => {
       e.preventDefault();
       setProjectPath(els.projectInput.value);
     });
 
-    // Demo & Session controls
     els.btnDemoStart.addEventListener('click', startDemo);
     els.btnEmptyDemo.addEventListener('click', startDemo);
     els.btnDemoStop.addEventListener('click', stopDemo);
@@ -3553,11 +3767,9 @@
       els.btnClearSession.addEventListener('click', clearSession);
     }
 
-    // Refresh buttons
     els.btnRefreshPool.addEventListener('click', () => refreshPool());
     els.btnRefreshWorktrees.addEventListener('click', refreshWorktrees);
 
-    // Modal controls
     els.btnNewAgent.addEventListener('click', openNewAgentModal);
     els.btnEmptyNew.addEventListener('click', openNewAgentModal);
     els.btnDesignerSpawn.addEventListener('click', openNewAgentModal);
@@ -3568,7 +3780,6 @@
     });
     els.agentForm.addEventListener('submit', submitNewAgent);
 
-    // Designer toolbar controls & Team Preset dropdown
     els.btnDesignerReload.addEventListener('click', () => {
       els.iframeDesigner.setAttribute('src', `/designer?t=${Date.now()}`);
     });
@@ -3584,7 +3795,6 @@
       }
     });
 
-    // Docked Quick Prompt Bar (Office 3D & Office 2D modes)
     if (els.quickPromptForm) {
       els.quickPromptForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -3598,7 +3808,6 @@
       });
     }
 
-    // Right panel chat composer
     els.chatInput.addEventListener('input', () => {
       els.chatInput.style.height = 'auto';
       els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 110)}px`;
@@ -3623,7 +3832,6 @@
       }
     });
 
-    // Settings Modal controls
     if (els.btnOpenSettings) {
       els.btnOpenSettings.addEventListener('click', () => openSettingsModal('oauth'));
     }
@@ -3649,12 +3857,12 @@
     }
     if (els.btnCopyDeviceCode) {
       els.btnCopyDeviceCode.addEventListener('click', () => {
-        copyText(els.oauthDeviceCode.textContent, 'Device Code vágólapra másolva.');
+        copyText(els.oauthDeviceCode.textContent, t('copy.deviceCode'));
       });
     }
     if (els.btnCopyAuthUrl) {
       els.btnCopyAuthUrl.addEventListener('click', () => {
-        copyText(els.oauthAuthLink.href, 'Link másolva! Illeszd be egy Inkognitó ablakba.');
+        copyText(els.oauthAuthLink.href, t('copy.link'));
       });
     }
     if (els.btnOpenAddAccount) {
@@ -3695,7 +3903,7 @@
       els.btnToggleNewApiKey.addEventListener('click', () => {
         const showing = els.newApiKey.type === 'text';
         els.newApiKey.type = showing ? 'password' : 'text';
-        els.btnToggleNewApiKey.textContent = showing ? 'Mutat' : 'Elrejt';
+        els.btnToggleNewApiKey.textContent = showing ? t('common.show') : t('common.hide');
       });
     }
     if (els.addApiForm) {
@@ -3731,23 +3939,11 @@
       els.agentModelForm.addEventListener('submit', submitAgentModelConfig);
     }
 
-    // Keyboard shortcuts: Ctrl+1/2 (tabs), Alt+1/2/3 (visual modes), Esc (close overlays)
+    for (const list of document.querySelectorAll('[role="tablist"]')) bindTabKeys(list);
+
     window.addEventListener('keydown', (e) => {
+      if (handleDialogKey(e)) return;
       if (e.key === 'Escape') {
-        if (els.agentModelModal && !els.agentModelModal.classList.contains('hidden')) {
-          closeAgentModelModal();
-          return;
-        }
-        if (els.addAccountModal && !els.addAccountModal.classList.contains('hidden')) {
-          closeAddAccountModal();
-          return;
-        }
-        if (els.addApiModal && !els.addApiModal.classList.contains('hidden')) {
-          closeAddApiModal();
-          return;
-        }
-        if (!els.agentModal.classList.contains('hidden')) closeNewAgentModal();
-        if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) closeSettingsModal();
         toggleTeamPresetMenu(false);
         return;
       }
@@ -3768,8 +3964,16 @@
       }
     });
 
-    // Keep SVG hierarchy connectors crisp on resize/scroll
     window.addEventListener('resize', scheduleConnectors);
+    if (typeof ResizeObserver !== 'undefined') {
+      let poolWidth = 0;
+      new ResizeObserver(([entry]) => {
+        const width = Math.round(entry.contentRect.width);
+        if (width === poolWidth) return;
+        poolWidth = width;
+        window.requestAnimationFrame(renderPool);
+      }).observe(els.poolPills);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(scheduleConnectors);
       ro.observe(els.treeCanvas);
@@ -3777,9 +3981,8 @@
     }
   }
 
-  /* -------------------- Error reports -------------------- */
-
   const reportedMessages = new Set();
+  let reportDialog = null;
 
   function makeEl(tag, className, text) {
     const el = document.createElement(tag);
@@ -3790,7 +3993,7 @@
 
   function buildReportButton(agentId, messageId) {
     const done = reportedMessages.has(messageId);
-    const btn = makeEl('button', 'btn btn-secondary btn-xs report-btn', done ? 'Jelentve ✓' : 'Hiba jelentése');
+    const btn = makeEl('button', 'btn btn-secondary btn-xs report-btn', done ? t('report.done') : t('report.button'));
     btn.type = 'button';
     btn.disabled = done;
     btn.addEventListener('click', () => openReportDialog(agentId, messageId));
@@ -3804,63 +4007,90 @@
     try {
       preview = await post('/api/report/preview', ids);
     } catch (err) {
-      showToast(`Nem sikerült összeállítani a jelentést: ${err.message}`, 'error');
+      showToast(t('report.buildFailed', { error: err.message }), 'error');
       return;
     }
 
+    closeReportDialog();
     const backdrop = makeEl('div', 'modal-backdrop');
     backdrop.setAttribute('role', 'dialog');
     backdrop.setAttribute('aria-modal', 'true');
     const card = makeEl('div', 'modal-card report-card');
     const text = makeEl('pre', 'report-preview', preview.report);
     const note = makeEl('textarea', 'report-note');
-    note.placeholder = 'Mit csináltál, amikor a hiba jött? (nem kötelező)';
     note.maxLength = 500;
-    const status = makeEl('div', 'settings-section-sub', preview.configured
-      ? 'A fenti adatok és a megjegyzésed kerülnek a fejlesztőhöz (GitHub bejelentkezéssel a projekt Issues oldalára, a te neveddel; nyilvános repónál mindenki látja). A felismert kulcsokat és e-mail címeket kitakartuk.'
-      : 'Nincs beállítva fogadó cím: a jelentés helyben mentődik, és kimásolhatod.');
-    const send = makeEl('button', 'btn btn-primary btn-sm', 'Elküldés');
-    const copy = makeEl('button', 'btn btn-secondary btn-sm', 'Másolás');
-    const close = makeEl('button', 'btn btn-ghost btn-sm', 'Bezárás');
+    const status = makeEl('div', 'settings-section-sub');
+    status.setAttribute('role', 'status');
+    const heading = makeEl('h2');
+    heading.id = 'report-dialog-title';
+    backdrop.setAttribute('aria-labelledby', heading.id);
+    const send = makeEl('button', 'btn btn-primary btn-sm');
+    const copy = makeEl('button', 'btn btn-secondary btn-sm');
+    const close = makeEl('button', 'btn btn-ghost btn-sm');
     for (const b of [send, copy, close]) b.type = 'button';
     const actions = makeEl('div', 'update-actions');
     actions.append(send, copy, close);
-    card.append(makeEl('h2', '', 'Hiba jelentése'), text, note, status, actions);
+    card.append(heading, text, note, status, actions);
     backdrop.appendChild(card);
 
-    close.addEventListener('click', () => backdrop.remove());
+    let statusText = () => t(preview.configured ? 'report.privacy' : 'report.noTarget');
+    const relabel = () => {
+      heading.textContent = t('report.title');
+      note.placeholder = t('report.notePlaceholder');
+      note.setAttribute('aria-label', t('report.notePlaceholder'));
+      send.textContent = t('common.send');
+      copy.textContent = t('report.copy');
+      close.textContent = t('common.close');
+      status.textContent = statusText();
+    };
+    relabel();
+    reportDialog = { backdrop, relabel };
+
+    close.addEventListener('click', closeReportDialog);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeReportDialog();
+    });
     copy.addEventListener('click', () => {
-      const extra = note.value.trim() ? `\n\nMegjegyzés:\n${note.value.trim()}` : '';
-      copyText(preview.report + extra, 'Jelentés vágólapra másolva.');
+      const extra = note.value.trim() ? `\n\n${t('report.note')}\n${note.value.trim()}` : '';
+      copyText(preview.report + extra, t('report.copied'));
     });
     send.addEventListener('click', async () => {
       send.disabled = true;
       try {
         const res = await post('/api/report/send', { ...ids, note: note.value });
         if (!res.ok) throw new Error(res.error);
-        status.textContent = res.message;
+        statusText = () => res.message;
+        status.textContent = statusText();
         if (res.delivered) {
           reportedMessages.add(messageId);
           renderChatMessages();
           showToast(res.message, 'success');
-          backdrop.remove();
+          closeReportDialog();
         }
       } catch (err) {
-        status.textContent = `Hiba: ${err.message}`;
+        statusText = () => t('report.error', { error: err.message });
+        status.textContent = statusText();
         send.disabled = false;
       }
     });
+    openDialog(backdrop, closeReportDialog);
     document.body.appendChild(backdrop);
     note.focus();
   }
 
-  /* -------------------- GitHub sign-in & client logging -------------------- */
+  function closeReportDialog() {
+    if (!reportDialog) return;
+    const { backdrop } = reportDialog;
+    reportDialog = null;
+    backdrop.remove();
+    releaseDialog(backdrop);
+  }
 
   let githubTimer = 0;
   let loggedClientErrors = 0;
 
   function logClientError(message) {
-    if (loggedClientErrors >= 50) return; // never flood the log from a render loop
+    if (loggedClientErrors >= 50) return;
     loggedClientErrors += 1;
     fetch('/api/log/client', {
       method: 'POST',
@@ -3872,15 +4102,22 @@
   window.addEventListener('error', (e) => logClientError(`${e.message} @ ${e.filename}:${e.lineno}`));
   window.addEventListener('unhandledrejection', (e) => logClientError(`Unhandled: ${e.reason && (e.reason.stack || e.reason)}`));
 
+  function removeGithubGate() {
+    const gate = byId('github-gate');
+    if (!gate) return;
+    gate.remove();
+    releaseDialog(gate);
+  }
+
   function renderGithub(data) {
     let gate = byId('github-gate');
-    const locked = data.required && !data.logged_in;
+    const locked = data.required && !data.logged_in && !byId('onboarding');
     byId('github-account').textContent = data.logged_in
-      ? `Bejelentkezve: ${data.login}`
-      : (data.required ? 'Nincs bejelentkezve.' : 'A bejelentkezést a fejlesztő még nem állította be.');
+      ? t('github.signedIn', { login: data.login })
+      : t(data.required ? 'github.signedOut' : 'github.notSetUp');
     byId('btn-github-logout').classList.toggle('hidden', !data.logged_in);
     if (!locked) {
-      if (gate) gate.remove();
+      removeGithubGate();
       return;
     }
     if (!gate) {
@@ -3890,27 +4127,32 @@
       gate.setAttribute('aria-modal', 'true');
       const card = makeEl('div', 'modal-card report-card');
       const code = makeEl('code', 'github-code');
-      const link = makeEl('a', 'oauth-auth-link', 'GitHub oldal megnyitása');
+      const link = makeEl('a', 'oauth-auth-link', t('github.openPage'));
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      const button = makeEl('button', 'btn btn-primary', 'Bejelentkezés GitHubbal');
+      const button = makeEl('button', 'btn btn-primary', t('github.signInButton'));
       button.type = 'button';
       button.addEventListener('click', async () => {
         button.disabled = true;
         try {
           renderGithub(await apiFetch('/api/github/login', { method: 'POST', body: '{}' }));
         } catch (err) {
-          showToast(`Bejelentkezési hiba: ${err.message}`, 'error');
+          showToast(t('github.signInError', { error: err.message }), 'error');
           button.disabled = false;
         }
       });
+      const heading = makeEl('h2', '', t('github.gateTitle'));
+      heading.id = 'github-gate-title';
+      gate.setAttribute('aria-labelledby', heading.id);
       card.append(
-        makeEl('h2', '', 'Jelentkezz be GitHubbal'),
-        makeEl('p', '', 'A bejelentkezés kötelező: a frissítések letöltéséhez és a hibák jelentéséhez kell. A jelentett hibák a te GitHub neveddel jutnak el a fejlesztőhöz.'),
+        heading,
+        makeEl('p', '', t('github.gateText')),
         button, code, link, makeEl('div', 'settings-section-sub'),
       );
       gate.appendChild(card);
+      openDialog(gate);
       document.body.appendChild(gate);
+      button.focus();
     }
     const card = gate.firstChild;
     const waiting = data.state === 'waiting';
@@ -3932,7 +4174,6 @@
       renderGithub(data);
       if (data.logged_in || !data.required) delay = 30000;
     } catch {
-      // server restarting
     }
     githubTimer = window.setTimeout(loadGithubStatus, delay);
   }
@@ -3947,7 +4188,284 @@
     loadGithubStatus();
   }
 
-  /* -------------------- Auto-update -------------------- */
+  const wizard = { step: 0, data: {}, timer: 0, busy: false };
+
+  const post = (path, body = {}) => apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+
+  function wizardButton(label, onClick, style = 'btn-secondary', key = label) {
+    const button = makeEl('button', `btn ${style} btn-sm`, label);
+    button.type = 'button';
+    button.dataset.focusKey = key;
+    button.addEventListener('click', async () => {
+      wizard.focusKey = button.dataset.focusKey;
+      button.disabled = true;
+      try {
+        await onClick();
+      } catch (err) {
+        showToast(t('wizard.failed', { error: err.message }), 'error');
+      }
+      button.disabled = false;
+      await refreshWizard(true);
+    });
+    return button;
+  }
+
+  function wizardRow(title, detail, done, action) {
+    const row = makeEl('div', `wizard-row ${done ? 'is-done' : 'is-pending'}`);
+    const text = makeEl('div', 'wizard-row-text');
+    const mark = makeEl('b', 'wizard-row-mark', done ? '✓' : '○');
+    mark.setAttribute('aria-hidden', 'true');
+    const name = makeEl('strong');
+    name.append(mark, ` ${title} `, makeEl('em', 'sr-only', t(done ? 'wizard.stateDone' : 'wizard.stateTodo')));
+    text.append(name, makeEl('span', '', detail));
+    row.appendChild(text);
+    if (action) {
+      action.dataset.focusKey = `${title}:${action.dataset.focusKey}`;
+      row.appendChild(action);
+    }
+    return row;
+  }
+
+  const missingPrograms = () => wizard.data.setup.components.filter((c) => !c.installed);
+
+  async function installAllMissing() {
+    for (const component of missingPrograms()) {
+      const res = await post('/api/onboarding/install', { component: component.id });
+      if (!res.ok) throw new Error(res.error);
+      for (;;) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        await refreshWizard();
+        const { job } = wizard.data.setup;
+        if (job.error) throw new Error(job.error);
+        if (!job.running) break;
+      }
+    }
+  }
+
+  const WIZARD_STEPS = [
+    {
+      titleKey: 'wizard.welcomeTitle',
+      textKey: 'wizard.welcomeText',
+      body: () => {
+        const field = makeEl('label', 'wizard-row');
+        const select = makeEl('select', 'wizard-input lang-select');
+        select.id = 'wizard-lang';
+        select.dataset.focusKey = 'language';
+        fillLanguageSelect(select);
+        select.addEventListener('change', () => window.I18N.setLanguage(select.value));
+        field.append(makeEl('strong', '', t('lang.label')), select);
+        return [field];
+      },
+    },
+    {
+      titleKey: 'wizard.githubTitle',
+      textKey: 'wizard.githubText',
+      ready: () => !wizard.data.github.required || wizard.data.github.logged_in,
+      body: () => {
+        const gh = wizard.data.github;
+        if (gh.logged_in) return [wizardRow(t('wizard.signedIn'), gh.login, true)];
+        const nodes = [wizardRow(t('wizard.githubAccount'), gh.message || t('wizard.notSignedIn'), false,
+          wizardButton(t('wizard.signIn'), () => post('/api/github/login'), 'btn-primary'))];
+        if (gh.state === 'waiting') {
+          const link = makeEl('a', 'oauth-auth-link', t('wizard.openGithubCode'));
+          link.href = gh.verify_url;
+          link.dataset.focusKey = 'github-code-link';
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          nodes.push(link, makeEl('code', 'github-code', gh.user_code));
+        }
+        return nodes;
+      },
+    },
+    {
+      titleKey: 'wizard.programsTitle',
+      textKey: 'wizard.programsText',
+      ready: () => missingPrograms().length === 0,
+      body: () => {
+        const { components, job } = wizard.data.setup;
+        const why = (c) => (window.I18N.has(`setup.why.${c.id}`) ? t(`setup.why.${c.id}`) : c.why);
+        const rows = components.map((c) => wizardRow(c.name, job.running === c.id ? t('wizard.installing') : why(c), c.installed));
+        if (job.error) rows.push(makeEl('div', 'error-explain', job.error));
+        if (missingPrograms().length && !wizard.busy) {
+          rows.push(wizardButton(t('wizard.installMissing'), async () => {
+            wizard.busy = true;
+            try {
+              await installAllMissing();
+              await post('/api/onboarding/start-services');
+            } finally {
+              wizard.busy = false;
+            }
+          }, 'btn-primary', 'install-missing'));
+        }
+        return rows;
+      },
+    },
+    {
+      titleKey: 'wizard.modelTitle',
+      textKey: 'wizard.modelText',
+      ready: () => wizard.data.accounts + wizard.data.keys > 0,
+      body: () => {
+        const job = wizard.data.oauthJob || {};
+        const rows = [['claude', 'Claude Pro / Max'], ['codex', 'ChatGPT / Codex'], ['antigravity', 'Google Antigravity']]
+          .map(([id, label]) => wizardRow(label, t('wizard.subscription'),
+            (wizard.data.providers || []).includes(id),
+            wizardButton(t('wizard.login'), () => post('/api/settings/oauth/start', { provider: id, mode: 'browser' }))));
+        if (job.status === 'waiting') {
+          const link = makeEl('a', 'oauth-auth-link', t('wizard.browserDidNotOpen'));
+          link.href = job.auth_url || '#';
+          link.dataset.focusKey = 'oauth-link';
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          rows.push(link);
+        }
+        if (job.status === 'error') rows.push(makeEl('div', 'error-explain', job.error || t('wizard.loginFailed')));
+        rows.push(wizardRow(t('wizard.apiKeys'), t('wizard.keyCount', { count: wizard.data.keys }), wizard.data.keys > 0,
+          wizardButton(t('wizard.enterKey'), async () => {
+            byId('onboarding').classList.add('hidden');
+            openSettingsModal('apikeys');
+          })));
+        return rows;
+      },
+    },
+    {
+      titleKey: 'wizard.projectTitle',
+      textKey: 'wizard.projectText',
+      body: () => {
+        const input = makeEl('input', 'wizard-input');
+        input.id = 'wizard-project';
+        input.dataset.focusKey = 'project-input';
+        input.setAttribute('aria-label', t('wizard.projectTitle'));
+        input.value = wizard.projectDraft ?? wizard.data.projectDir ?? '';
+        input.addEventListener('input', () => { wizard.projectDraft = input.value; });
+        return [input, wizardButton(t('wizard.setFolder'), async () => {
+          const res = await post('/api/project', { path: input.value.trim() });
+          showToast(t('wizard.projectSet', { path: res.project_dir }), 'success');
+        }, 'btn-secondary', 'project-set')];
+      },
+    },
+    {
+      titleKey: 'wizard.doneTitle',
+      textKey: 'wizard.doneText',
+      body: () => wizard.data.setup.components.map((c) => wizardRow(c.name, t(c.installed ? 'wizard.ok' : 'wizard.missing'), c.installed)),
+    },
+  ];
+
+  async function loadWizardData() {
+    const [setup, github, providers, oauth, state] = await Promise.all([
+      apiFetch('/api/onboarding/status'),
+      apiFetch('/api/github/status'),
+      apiFetch('/api/settings/providers'),
+      apiFetch('/api/settings/oauth/status'),
+      apiFetch('/api/state'),
+    ]);
+    const accounts = providers.accounts || [];
+    wizard.data = {
+      setup,
+      github,
+      accounts: accounts.length,
+      providers: accounts.map((a) => a.provider),
+      keys: (providers.configured_apis || []).length,
+      oauthJob: oauth.oauth_job,
+      projectDir: state.project_dir,
+    };
+  }
+
+  function renderWizard() {
+    const root = byId('onboarding');
+    if (!root || !wizard.data.setup) return;
+    const step = WIZARD_STEPS[wizard.step];
+    const card = makeEl('div', 'modal-card report-card');
+    const next = wizardButton(t(wizard.step === WIZARD_STEPS.length - 1 ? 'wizard.finish' : 'wizard.next'), async () => {
+      if (wizard.step < WIZARD_STEPS.length - 1) {
+        wizard.step += 1;
+        return;
+      }
+      await post('/api/onboarding/start-services');
+      await post('/api/onboarding/complete');
+      closeWizard();
+      refreshPool({ silent: true });
+    }, 'btn-primary', 'next');
+    next.disabled = step.ready ? !step.ready() : false;
+    const actions = makeEl('div', 'update-actions');
+    if (wizard.step > 0) actions.appendChild(wizardButton(t('wizard.back'), async () => { wizard.step -= 1; }, 'btn-ghost', 'back'));
+    if (step.ready && !step.ready() && wizard.step !== 1) {
+      actions.appendChild(wizardButton(t('wizard.skip'), async () => { wizard.step += 1; }, 'btn-secondary', 'skip'));
+    }
+    actions.appendChild(next);
+    const heading = makeEl('h2', '', t(step.titleKey));
+    heading.id = 'wizard-heading';
+    heading.tabIndex = -1;
+    heading.dataset.focusKey = 'heading';
+    const active = document.activeElement;
+    const range = root.contains(active) && active.tagName === 'INPUT' ? [active.selectionStart, active.selectionEnd] : null;
+    const stepChanged = wizard.renderedStep !== wizard.step;
+    if (stepChanged) wizard.focusKey = 'heading';
+    else if (root.contains(active)) wizard.focusKey = active.dataset.focusKey || wizard.focusKey;
+    card.append(
+      makeEl('div', 'settings-section-sub', t('wizard.stepOf', { step: wizard.step + 1, total: WIZARD_STEPS.length })),
+      heading,
+      makeEl('p', '', t(step.textKey)),
+      ...step.body(),
+      actions,
+    );
+    root.setAttribute('aria-labelledby', heading.id);
+    root.replaceChildren(card);
+    wizard.renderedStep = wizard.step;
+    if (topDialog()?.el !== root) return;
+    const target = dialogFocusables(card).find((el) => el.dataset.focusKey === wizard.focusKey) || heading;
+    target.focus({ preventScroll: !stepChanged });
+    if (range && target.tagName === 'INPUT') target.setSelectionRange(...range);
+  }
+
+  let wizardSignature = '';
+
+  async function refreshWizard(force = false) {
+    if (!byId('onboarding')) return;
+    await loadWizardData();
+    const signature = JSON.stringify([wizard.step, wizard.busy, wizard.data.setup, wizard.data.github,
+      wizard.data.accounts, wizard.data.keys, wizard.data.oauthJob && wizard.data.oauthJob.status]);
+    if (force || signature !== wizardSignature) renderWizard();
+    wizardSignature = signature;
+  }
+
+  function closeWizard() {
+    window.clearInterval(wizard.timer);
+    const root = byId('onboarding');
+    if (!root) return;
+    root.remove();
+    releaseDialog(root);
+  }
+
+  async function openWizard() {
+    closeWizard();
+    wizard.step = 0;
+    wizard.renderedStep = -1;
+    const root = makeEl('div', 'modal-backdrop github-gate');
+    root.addEventListener('focusin', (e) => {
+      wizard.focusKey = e.target.dataset.focusKey || wizard.focusKey;
+    });
+    root.id = 'onboarding';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    document.body.appendChild(root);
+    removeGithubGate();
+    openDialog(root);
+    await refreshWizard(true);
+    wizard.timer = window.setInterval(() => refreshWizard().catch(() => {}), 3000);
+  }
+
+  async function initOnboarding() {
+    byId('btn-run-setup').addEventListener('click', () => {
+      closeSettingsModal();
+      openWizard();
+    });
+    try {
+      const data = await apiFetch('/api/onboarding/status');
+      if (!data.completed) await openWizard();
+    } catch (err) {
+      showToast(t('wizard.startFailed', { error: err.message }), 'error');
+    }
+  }
 
   const updateUi = { loadedVersion: '', timer: 0, notified: '' };
 
@@ -3956,8 +4474,8 @@
   }
 
   function renderUpdate(data) {
+    updateUi.data = data;
     if (!updateUi.loadedVersion) updateUi.loadedVersion = data.current_version;
-    // The backend restarted on a new version: reload to pick up the new UI files.
     if (data.current_version !== updateUi.loadedVersion) {
       window.location.reload();
       return;
@@ -3966,16 +4484,18 @@
     badge.textContent = `v${data.current_version}`;
     badge.classList.toggle('has-update', Boolean(data.update_available));
     byId('update-current').textContent = `v${data.current_version}`;
-    byId('update-message').textContent = data.message || 'Még nem történt keresés.';
-    const checked = data.last_checked ? new Date(data.last_checked).toLocaleString('hu-HU') : '—';
-    byId('update-meta').textContent = `Utolsó keresés: ${checked} · Forrás: ${data.repo} (${data.mode})`;
+    byId('update-message').textContent = data.message || t('update.never');
+    const checked = data.last_checked ? new Date(data.last_checked).toLocaleString(window.I18N.locale) : '—';
+    byId('update-meta').textContent = t('update.meta', { time: checked, repo: data.repo, mode: data.mode });
     byId('update-auto').checked = Boolean(data.auto_update);
     const select = byId('update-interval');
-    if (!select.options.length) {
+    if (!select.options.length || select.dataset.lang !== window.I18N.language) {
+      select.dataset.lang = window.I18N.language;
+      select.replaceChildren();
       for (const hours of data.interval_choices) {
         const opt = document.createElement('option');
         opt.value = String(hours);
-        opt.textContent = `${hours} óránként`;
+        opt.textContent = t('update.every', { hours });
         select.appendChild(opt);
       }
     }
@@ -3987,7 +4507,7 @@
     install.classList.toggle('hidden', !data.update_available);
     if (data.update_available && updateUi.notified !== data.latest_version) {
       updateUi.notified = data.latest_version;
-      showToast(`Új verzió érhető el: v${data.latest_version}`, 'info');
+      showToast(t('update.available', { version: data.latest_version }), 'info');
     }
     window.clearTimeout(updateUi.timer);
     updateUi.timer = window.setTimeout(loadUpdateStatus, busy ? 2000 : 30000);
@@ -3997,7 +4517,6 @@
     try {
       renderUpdate(await apiFetch('/api/update/status'));
     } catch {
-      // Server is restarting; try again shortly.
       window.clearTimeout(updateUi.timer);
       updateUi.timer = window.setTimeout(loadUpdateStatus, 3000);
     }
@@ -4007,7 +4526,7 @@
     try {
       renderUpdate(await apiFetch(path, { method: 'POST', body: JSON.stringify(body) }));
     } catch (err) {
-      showToast(`Frissítési hiba: ${err.message}`, 'warning');
+      showToast(t('update.error', { error: err.message }), 'warning');
     }
   }
 
@@ -4015,12 +4534,12 @@
     byId('app-version').addEventListener('click', () => openSettingsModal('updates'));
     byId('btn-update-check').addEventListener('click', () => {
       byId('btn-update-check').disabled = true;
-      byId('update-message').textContent = 'Frissítés keresése…';
+      byId('update-message').textContent = t('update.checking');
       updateAction('/api/update/check');
     });
     byId('btn-update-install').addEventListener('click', () => {
       byId('btn-update-install').disabled = true;
-      byId('update-message').textContent = 'Letöltés és telepítés…';
+      byId('update-message').textContent = t('update.installing');
       updateAction('/api/update/install');
     });
     byId('update-auto').addEventListener('change', (e) => {
@@ -4032,13 +4551,113 @@
     loadUpdateStatus();
   }
 
-  /* -------------------- Bootstrap -------------------- */
+  function fillLanguageSelect(select) {
+    select.replaceChildren(...window.I18N.languages.map(({ code, label }) => {
+      const opt = makeEl('option', '', label);
+      opt.value = code;
+      opt.lang = code;
+      return opt;
+    }));
+    select.value = window.I18N.language;
+  }
+
+  function keepValues(elements, render) {
+    const present = elements.filter(Boolean);
+    const values = present.map((el) => el.value);
+    render();
+    present.forEach((el, i) => { el.value = values[i]; });
+  }
+
+  function relabelRouteSelects(selects, emptyLabels) {
+    const groups = (settingsState.catalog && settingsState.catalog.groups) || [];
+    selects.forEach((select, i) => {
+      if (select) populateRouteSelect(select, groups, select.value, { allowEmpty: true, emptyLabel: emptyLabels[i] });
+    });
+  }
+
+  function relabelOpenViews() {
+    const none = t('common.none');
+    const isOpen = (el) => el && !el.classList.contains('hidden');
+
+    renderSseLabel();
+    if (els.stageModeHint) els.stageModeHint.textContent = t(VISUAL_MODE_HINTS[state.visualMode]);
+    if (state.claw3dToolbar) updateClaw3dToolbar(...state.claw3dToolbar);
+    if (state.claw3dOverlayBuild && isOpen(els.claw3dOverlay)) showClaw3dOverlay(state.claw3dOverlayBuild);
+    renderTeamPresetMenu();
+    keepValues([els.agentParentSelect], renderAll);
+
+    if (isOpen(els.agentModal)) {
+      relabelRouteSelects(
+        [els.agentRoutePrimary, els.agentRouteFb1, els.agentRouteFb2, els.agentRouteFb3],
+        [t('modal.defaultCcr'), none, none, none],
+      );
+    }
+    const editing = state.agents.get(settingsState.editingAgentId);
+    if (editing && isOpen(els.agentModelModal)) {
+      els.agentModelModalSub.textContent = `${editing.name || editing.id} · ${editing.role || t('common.agent')}`;
+      relabelRouteSelects(
+        [els.agentCfgPrimary, els.agentCfgFb1, els.agentCfgFb2, els.agentCfgFb3],
+        [t('modal.defaultCcr'), none, none, none],
+      );
+    }
+
+    if (settingsState.data) {
+      const data = settingsState.data;
+      const accounts = Array.isArray(data.accounts)
+        ? data.accounts
+        : (data.oauth_providers || []).flatMap((p) => p.accounts || []);
+      renderConnectedAccounts(accounts);
+      renderConfiguredApis(data.configured_apis || []);
+      renderLiveModelsStrip(settingsState.liveModels);
+      renderOAuthJobBanner(settingsState.oauthJob);
+      if (isOpen(els.addAccountModal)) {
+        keepValues([els.newAccountMode], () => {
+          renderAddAccountProviderGrid();
+          updateAddAccountModeOptions(settingsState.selectedOAuthProvider);
+        });
+      }
+      if (isOpen(els.addApiModal)) relabelAddApiModal();
+    }
+    renderClaudeAppMode();
+    if (settingsState.catalog) {
+      keepValues([
+        els.routeGlobalPrimary, els.routeGlobalThink, els.routeGlobalBg,
+        els.routeGlobalFb1, els.routeGlobalFb2, els.routeGlobalFb3,
+      ], renderRoutingTab);
+    }
+    if (els.btnSaveRouting?.disabled) els.btnSaveRouting.textContent = t('routing.applying');
+    if (settingsState.usageLoading && els.btnRefreshUsage) els.btnRefreshUsage.textContent = t('usage.refreshing');
+    if (settingsState.syncing && els.btnSettingsSync) els.btnSettingsSync.textContent = t('sync.busy');
+
+    if (reportDialog) reportDialog.relabel();
+    if (byId('onboarding')) {
+      renderWizard();
+    }
+    if (updateUi.data) renderUpdate(updateUi.data);
+    removeGithubGate();
+    loadGithubStatus();
+  }
+
+  function initLanguage() {
+    const select = byId('lang-select');
+    if (select) {
+      fillLanguageSelect(select);
+      select.addEventListener('change', () => window.I18N.setLanguage(select.value));
+    }
+    window.I18N.onChange(() => {
+      if (select) select.value = window.I18N.language;
+      relabelOpenViews();
+    });
+  }
 
   async function init() {
+    initLanguage();
+    renderSseLabel();
     renderTeamPresetMenu();
     bindEvents();
     initUpdates();
     initGithub();
+    initOnboarding();
     mountOffice2DIfReady();
     setVisualMode(state.visualMode, { persist: false, syncLocalStorage: false });
     renderAll();
@@ -4047,7 +4666,7 @@
       const snapshot = await apiFetch('/api/state');
       applySnapshot(snapshot);
     } catch (err) {
-      showToast(`Initial state load failed: ${err.message}. Retrying via SSE...`, 'warning');
+      showToast(t('init.failed', { error: err.message }), 'warning');
     }
 
     connectSse();
