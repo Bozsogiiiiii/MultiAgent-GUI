@@ -1243,8 +1243,8 @@
       frag.appendChild(pill);
     }
 
-    if (hiddenPool || extraPool) {
-      const toggle = document.createElement('button');
+    const toggle = document.createElement('button');
+    {
       toggle.type = 'button';
       toggle.className = 'pool-more';
       toggle.setAttribute('aria-expanded', String(showAllPool));
@@ -1258,9 +1258,24 @@
     }
 
     els.poolPills.replaceChildren(frag);
+    if (!showAllPool) fitPoolToOneRow(toggle, hiddenPool);
+    else if (!extraPool && toggle.offsetTop <= els.poolPills.firstElementChild.offsetTop + 14) toggle.remove();
     if (focusedKey) {
       els.poolPills.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
     }
+  }
+
+  function fitPoolToOneRow(toggle, hidden) {
+    const pills = [...els.poolPills.querySelectorAll('.pool-pill')];
+    const wraps = () => pills.length > 1 && toggle.offsetTop > pills[0].offsetTop + pills[0].offsetHeight / 2;
+    let count = hidden;
+    toggle.textContent = t('pool.showMore', { count });
+    while (wraps()) {
+      pills.pop().remove();
+      count += 1;
+      toggle.textContent = t('pool.showMore', { count });
+    }
+    if (!count) toggle.remove();
   }
 
   function renderPermissions() {
@@ -3950,6 +3965,15 @@
     });
 
     window.addEventListener('resize', scheduleConnectors);
+    if (typeof ResizeObserver !== 'undefined') {
+      let poolWidth = 0;
+      new ResizeObserver(([entry]) => {
+        const width = Math.round(entry.contentRect.width);
+        if (width === poolWidth) return;
+        poolWidth = width;
+        window.requestAnimationFrame(renderPool);
+      }).observe(els.poolPills);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(scheduleConnectors);
       ro.observe(els.treeCanvas);

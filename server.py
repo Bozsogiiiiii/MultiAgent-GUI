@@ -1296,6 +1296,12 @@ def _mask_secret(val: str) -> str:
     return f"{s[:4]}••••••{s[-4:]}"
 
 
+def _default_agent_name(agent_id: str) -> str:
+    if re.fullmatch(r"(?=.*\d)[0-9a-f]{8,}(-[0-9a-f]+)*", agent_id, re.IGNORECASE):
+        return f"Subagent {agent_id[:4]}"
+    return agent_id.replace("-", " ").title()
+
+
 def _update_dotenv_file(
     updates: dict[str, str],
     clear_keys: list[str],
@@ -3925,7 +3931,7 @@ class MissionControlState:
                 resolved_parent = None if parent_id is ... else parent_id
                 existing = {
                     "id": agent_id,
-                    "name": name or agent_id.replace("-", " ").title(),
+                    "name": name or _default_agent_name(agent_id),
                     "role": role or "Subagent",
                     "parent_id": resolved_parent,
                     "model": model or "claude-sonnet-4-5",
