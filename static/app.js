@@ -394,14 +394,49 @@
     if (type === 'error') logClientError(String(message));
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = String(message || '');
+    el.setAttribute('role', type === 'error' || type === 'warning' ? 'alert' : 'status');
+    const text = document.createElement('span');
+    text.className = 'toast-text';
+    text.textContent = String(message || '');
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'toast-dismiss';
+    dismiss.textContent = '×';
+    dismiss.setAttribute('aria-label', t('common.close'));
+    el.append(text, dismiss);
     els.toastContainer.appendChild(el);
-    window.setTimeout(() => {
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(8px)';
-      el.style.transition = 'opacity 180ms ease, transform 180ms ease';
-      window.setTimeout(() => el.remove(), 200);
-    }, duration);
+
+    let remaining = type === 'error' ? Math.max(duration, 12000) : duration;
+    let startedAt = 0;
+    let timer = 0;
+    const remove = () => {
+      window.clearTimeout(timer);
+      el.remove();
+    };
+    const resume = () => {
+      window.clearTimeout(timer);
+      startedAt = Date.now();
+      timer = window.setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        el.style.transition = 'opacity 180ms ease, transform 180ms ease';
+        timer = window.setTimeout(remove, 200);
+      }, remaining);
+    };
+    const pause = () => {
+      if (!startedAt) return;
+      window.clearTimeout(timer);
+      remaining = Math.max(1500, remaining - (Date.now() - startedAt));
+      startedAt = 0;
+      el.style.opacity = '';
+      el.style.transform = '';
+    };
+    dismiss.addEventListener('click', remove);
+    el.addEventListener('mouseenter', pause);
+    el.addEventListener('mouseleave', resume);
+    el.addEventListener('focusin', pause);
+    el.addEventListener('focusout', resume);
+    resume();
   }
 
   const dialogStack = [];
@@ -464,6 +499,33 @@
       items[e.shiftKey ? items.length - 1 : 0]?.focus();
     }
     return true;
+  }
+
+  function syncRovingTabs(list) {
+    for (const tab of list.querySelectorAll('[role="tab"]')) {
+      tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    }
+  }
+
+  function bindTabKeys(list) {
+    syncRovingTabs(list);
+    list.addEventListener('click', () => syncRovingTabs(list));
+    list.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+      const index = tabs.indexOf(document.activeElement);
+      if (index < 0) return;
+      const next = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
   }
 
   async function apiFetch(url, options = {}) {
@@ -609,6 +671,19 @@
     const targetUrl = forceReload
       ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}t=${Date.now()}`
       : baseUrl;
+
+    if (window.location.port !== '8787') {
+      els.iframeClaw3d.classList.add('hidden');
+      updateClaw3dToolbar('online');
+      showClaw3dOverlay(() => ({
+        mode: 'offline',
+        title: t('claw.embedTitle'),
+        message: t('claw.embedMsg'),
+        detail: baseUrl,
+        showStart: false,
+      }));
+      return;
+    }
 
     if (forceReload || !state.claw3dLoaded || !els.iframeClaw3d.getAttribute('src')) {
       els.iframeClaw3d.setAttribute('src', targetUrl);
@@ -1103,9 +1178,14 @@
     }
   }
 
+  let showAllPool = false;
+
   function renderPool() {
     const frag = document.createDocumentFragment();
+    let hiddenPool = 0;
+    let extraPool = 0;
     const keys = new Set([...POOL_ORDER, ...Object.keys(state.pool || {})]);
+    const focusedKey = document.activeElement?.closest?.('.pool-pill')?.dataset.key;
 
     for (const key of keys) {
       const entry = (state.pool && state.pool[key]) || {
@@ -1118,6 +1198,7 @@
       const pill = document.createElement('div');
       pill.className = 'pool-pill';
       pill.setAttribute('data-status', status);
+      pill.setAttribute('data-key', key);
       pill.setAttribute('tabindex', '0');
       pill.setAttribute('role', 'group');
 
@@ -1158,10 +1239,47 @@
       tooltip.appendChild(tipDetail);
       pill.appendChild(tooltip);
 
+      if (status === 'unconfigured' && !showAllPool) {
+        hiddenPool += 1;
+        continue;
+      }
+      if (status === 'unconfigured') extraPool += 1;
       frag.appendChild(pill);
     }
 
+    const toggle = document.createElement('button');
+    {
+      toggle.type = 'button';
+      toggle.className = 'pool-more';
+      toggle.setAttribute('aria-expanded', String(showAllPool));
+      toggle.textContent = showAllPool ? t('pool.showLess') : t('pool.showMore', { count: hiddenPool });
+      toggle.addEventListener('click', () => {
+        showAllPool = !showAllPool;
+        renderPool();
+        els.poolPills.querySelector('.pool-more')?.focus({ preventScroll: true });
+      });
+      frag.appendChild(toggle);
+    }
+
     els.poolPills.replaceChildren(frag);
+    if (!showAllPool) fitPoolToOneRow(toggle, hiddenPool);
+    else if (!extraPool && toggle.offsetTop <= els.poolPills.firstElementChild.offsetTop + 14) toggle.remove();
+    if (focusedKey) {
+      els.poolPills.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function fitPoolToOneRow(toggle, hidden) {
+    const pills = [...els.poolPills.querySelectorAll('.pool-pill')];
+    const wraps = () => pills.length > 1 && toggle.offsetTop > pills[0].offsetTop + pills[0].offsetHeight / 2;
+    let count = hidden;
+    toggle.textContent = t('pool.showMore', { count });
+    while (wraps()) {
+      pills.pop().remove();
+      count += 1;
+      toggle.textContent = t('pool.showMore', { count });
+    }
+    if (!count) toggle.remove();
   }
 
   function renderPermissions() {
@@ -2130,6 +2248,7 @@
 
   async function clearSession() {
     if (!els.btnClearSession) return;
+    if (!window.confirm(t('session.clearConfirm'))) return;
     els.btnClearSession.disabled = true;
     try {
       await apiFetch('/api/state/reset', { method: 'POST' });
@@ -2284,6 +2403,7 @@
       const isActive = btn.dataset.tab === tabName;
       btn.classList.toggle('active', isActive);
       btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      btn.tabIndex = isActive ? 0 : -1;
     }
 
     for (const [name, view] of Object.entries(els.tabViews)) {
@@ -2556,6 +2676,7 @@
       const active = btn.dataset.settingsTab === target;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
     }
     if (els.settingsPaneOAuth) els.settingsPaneOAuth.classList.toggle('hidden', target !== 'oauth');
     if (els.settingsPaneApiKeys) els.settingsPaneApiKeys.classList.toggle('hidden', target !== 'apikeys');
@@ -3280,6 +3401,7 @@
       const tile = document.createElement('button');
       tile.type = 'button';
       tile.className = `provider-pick-tile${settingsState.selectedOAuthProvider === p.id ? ' selected' : ''}`;
+      tile.setAttribute('aria-pressed', settingsState.selectedOAuthProvider === p.id ? 'true' : 'false');
       const nm = document.createElement('span');
       nm.className = 'provider-pick-name';
       nm.textContent = p.short_label || p.label || p.id;
@@ -3292,8 +3414,10 @@
         settingsState.selectedOAuthProvider = p.id;
         for (const el of els.addAccountProviderGrid.querySelectorAll('.provider-pick-tile')) {
           el.classList.remove('selected');
+          el.setAttribute('aria-pressed', 'false');
         }
         tile.classList.add('selected');
+        tile.setAttribute('aria-pressed', 'true');
         updateAddAccountModeOptions(p.id);
       });
       els.addAccountProviderGrid.appendChild(tile);
@@ -3677,6 +3801,7 @@
           const active = t === btn;
           t.classList.toggle('active', active);
           t.setAttribute('aria-selected', active ? 'true' : 'false');
+          t.tabIndex = active ? 0 : -1;
         }
       });
     }
@@ -3869,7 +3994,8 @@
       els.agentModelForm.addEventListener('submit', submitAgentModelConfig);
     }
 
-    // Keyboard shortcuts: Ctrl+1/2 (tabs), Alt+1/2/3 (visual modes), Esc (close overlays)
+    for (const list of document.querySelectorAll('[role="tablist"]')) bindTabKeys(list);
+
     window.addEventListener('keydown', (e) => {
       if (handleDialogKey(e)) return;
       if (e.key === 'Escape') {
@@ -3894,6 +4020,15 @@
     });
 
     window.addEventListener('resize', scheduleConnectors);
+    if (typeof ResizeObserver !== 'undefined') {
+      let poolWidth = 0;
+      new ResizeObserver(([entry]) => {
+        const width = Math.round(entry.contentRect.width);
+        if (width === poolWidth) return;
+        poolWidth = width;
+        window.requestAnimationFrame(renderPool);
+      }).observe(els.poolPills);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(scheduleConnectors);
       ro.observe(els.treeCanvas);
