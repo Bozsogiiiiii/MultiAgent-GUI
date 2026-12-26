@@ -42,7 +42,6 @@
     claude_cli: 'Claude CLI',
   };
 
-  // Slot 0 = Executive Lead (PM), Slots 1..8 = 2 isometric rows of 4 subagents
   const DESK_SLOTS = [
     { gx: 4.9, gy: 2.2, isLead: true, label: 'LEAD' },
     { gx: 2.5, gy: 5.4, isLead: false, label: 'A1' },
@@ -454,7 +453,6 @@
         }
       }
 
-      // Data-bus conduit lines
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
       ctx.beginPath();
       const c0 = iso(9.2, 1.5);
@@ -470,7 +468,6 @@
       ctx.lineTo(c3.x, c3.y);
       ctx.stroke();
 
-      // Executive rug
       drawTileDiamond(3.4, 1.2, 3.0, 2.2, '#24304d', '#3c4f7a');
       drawTileDiamond(3.65, 1.45, 2.5, 1.7, '#2c3a5c', '#d97706');
       drawTileDiamond(3.9, 1.7, 2.0, 1.2, '#25314f');
@@ -514,7 +511,6 @@
       drawWhiteboard();
       drawWallClock();
 
-      // Subtle window moonlight wash
       drawPoly([iso(0.15, 1.6), iso(0.15, 5.4), iso(3.4, 5.8), iso(3.4, 2.1)], 'rgba(56, 189, 248, 0.055)');
     }
 
@@ -572,7 +568,6 @@
       });
       ctx.restore();
 
-      // Mullions + sill
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 2;
       ctx.beginPath();

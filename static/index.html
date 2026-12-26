@@ -12,7 +12,6 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header & Clean 2-Tab Switcher -->
     <header class="topbar">
       <div class="topbar-brand">
         <div class="brand-logo" aria-hidden="true">
@@ -67,9 +66,7 @@
       </div>
     </header>
 
-    <!-- Tab 1: Unified Agentorium (Normal Mode | Office 3D | Office 2D) -->
     <section class="tab-view active" id="view-mission" role="tabpanel" aria-labelledby="tab-mission">
-      <!-- Top Status Row (shared in ALL 3 visual modes) -->
       <div class="status-bar">
         <div class="status-row-primary">
           <form class="project-form" id="project-form" autocomplete="off">
@@ -149,7 +146,6 @@
         </div>
       </div>
 
-      <!-- Main Split Content -->
       <main class="mission-grid">
         <!-- Center Column: Permissions + Visual Mode Switcher + Tree / Office 3D / Office 2D -->
         <section class="tree-stage" aria-label="Agent Workspace Stage">
@@ -171,7 +167,6 @@
             <div class="permission-cards" id="permission-cards"></div>
           </div>
 
-          <!-- Persistent Center Stage Header: 3-Way Visual Mode Switcher -->
           <div class="stage-mode-bar" id="stage-mode-bar">
             <div class="visual-mode-switcher" role="group" aria-label="Dashboard Visual Mode">
               <button type="button" class="visual-mode-btn active" id="btn-mode-normal" data-visual-mode="normal" aria-pressed="true" title="Normal Hierarchy Tree (Alt+1)">
@@ -219,9 +214,7 @@
             </div>
           </div>
 
-          <!-- Center Viewports Stack -->
           <div class="stage-viewports" id="stage-viewports">
-            <!-- Mode 1: Normal Hierarchy Tree -->
             <div class="tree-viewport" id="tree-viewport">
               <div class="tree-canvas" id="tree-canvas">
                 <svg class="tree-connectors" id="tree-connectors" aria-hidden="true"></svg>
@@ -288,7 +281,6 @@
             <!-- Mode 3: Isometric 2D Pixel Office -->
             <div class="office-embed-viewport hidden" id="office2d-viewport" aria-label="Isometric 2D Pixel Office"></div>
 
-            <!-- Docked Quick Prompt Bar (shown in Office 3D & Office 2D modes) -->
             <div class="office-quick-prompt-bar hidden" id="office-quick-prompt-bar">
               <form class="quick-prompt-form" id="quick-prompt-form" autocomplete="off">
                 <div class="quick-prompt-target" id="quick-prompt-agent" title="Currently selected agent">
@@ -348,7 +340,6 @@
             </form>
           </section>
 
-          <!-- Lower Dock: Live Activity Feed & Git Worktrees -->
           <section class="panel-card dock-panel" id="dock-panel" data-dock-mode="activity">
             <div class="dock-header">
               <div class="dock-tabs" role="tablist" aria-label="Telemetry Panels">
@@ -388,7 +379,6 @@
       </main>
     </section>
 
-    <!-- Tab 2: Agent Designer -->
     <section class="tab-view" id="view-designer" role="tabpanel" aria-labelledby="tab-designer">
       <div class="embed-toolbar">
         <div class="embed-title">
@@ -402,7 +392,6 @@
           <span class="embed-path">/designer</span>
         </div>
         <div class="embed-actions">
-          <!-- Deploy Team Preset Dropdown -->
           <div class="preset-dropdown" id="team-preset-dropdown">
             <button type="button" class="btn btn-primary btn-sm" id="btn-deploy-team-toggle" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -444,7 +433,6 @@
     </section>
   </div>
 
-  <!-- Spawn / New Agent Modal -->
   <div class="modal-backdrop hidden" id="agent-modal" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title">
     <div class="modal-card">
       <div class="modal-header">
@@ -526,7 +514,6 @@
     </div>
   </div>
 
-  <!-- Settings Modal: Accounts & API -->
   <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
@@ -731,7 +718,6 @@
     </div>
   </div>
 
-  <!-- Sub-Modal: Add New OAuth Account -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="add-account-modal" role="dialog" aria-modal="true" aria-labelledby="add-account-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
@@ -772,7 +758,6 @@
     </div>
   </div>
 
-  <!-- Sub-Modal: Add / Edit API Provider -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="add-api-modal" role="dialog" aria-modal="true" aria-labelledby="add-api-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
@@ -826,7 +811,6 @@
     </div>
   </div>
 
-  <!-- Sub-Modal: Per-Agent Model & 3-Tier Fallback Config -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="agent-model-modal" role="dialog" aria-modal="true" aria-labelledby="agent-model-modal-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
@@ -872,7 +856,6 @@
     </div>
   </div>
 
-  <!-- Toast Stack -->
   <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="false"></div>
 
   <script src="/static/office2d_embed.js" defer></script>

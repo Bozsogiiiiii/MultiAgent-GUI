@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Turn raw model/provider errors into a code and a plain Hungarian explanation."""
 
 from __future__ import annotations
 

@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Error reports from users to the developer (Python 3.12 stdlib only).
-
-Reports are redacted, always stored in ``data/reports/`` and, when a Discord
-webhook is configured (``configs/report.json`` or the
-``MISSION_CONTROL_REPORT_WEBHOOK`` environment variable), posted there.
-"""
 
 from __future__ import annotations
 
@@ -100,7 +94,6 @@ def _post(url: str, report: str) -> None:
 
 
 def submit(report: str) -> dict[str, Any]:
-    """Store the report locally and try to deliver it."""
     global _last_sent
     with _lock:
         if time.monotonic() - _last_sent < MIN_SECONDS_BETWEEN and _last_sent:
@@ -127,7 +120,6 @@ def submit(report: str) -> dict[str, Any]:
             _post(url, report)
             return {"ok": True, "delivered": True, "message": "Jelentés elküldve a fejlesztőnek. Köszönjük!"}
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-            # The exception text may contain the webhook URL, so it is not logged.
             applog.warn("report", "Webhook delivery failed.")
     return {"ok": True, "delivered": False, "report": report,
             "message": "A küldés nem sikerült; a jelentés helyben mentve. Másold ki és küldd el a fejlesztőnek."}

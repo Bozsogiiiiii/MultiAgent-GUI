@@ -1,7 +1,3 @@
-<#
-.SYNOPSIS
-    Builds standalone Agentorium.exe using PyInstaller.
-#>
 [CmdletBinding()]
 param()
 

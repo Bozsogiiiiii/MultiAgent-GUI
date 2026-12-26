@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""File logging with secret redaction (Python 3.12 stdlib only).
-
-Everything goes to ``logs/agentorium.log`` (rotated by size). Text is
-redacted before it reaches the disk, because log lines can end up in reports.
-"""
 
 from __future__ import annotations
 
@@ -50,12 +45,11 @@ def _rotate() -> None:
             if src.exists():
                 os.replace(src, LOG_FILE.with_suffix(f".log.{i + 1}"))
         os.replace(LOG_FILE, LOG_FILE.with_suffix(".log.1"))
-    except OSError:  # missing file, or another process holds it
+    except OSError:
         pass
 
 
 def log(level: str, area: str, message: str) -> None:
-    """Append one entry. Logging must never break the app."""
     try:
         text = redact(str(message))[:8000].replace("\r", "").replace("\n", "\n    ")
         line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {level:<5} [{area}] {text}\n"
@@ -88,7 +82,6 @@ def exception(area: str, exc: BaseException | None = None) -> None:
 
 
 def recent_problems(limit: int = 15) -> list[str]:
-    """Last WARN/ERROR lines (without tracebacks' indented lines), for reports."""
     try:
         with LOG_FILE.open(encoding="utf-8", errors="replace") as fh:
             return list(deque((ln.rstrip()[:300] for ln in fh if " WARN " in ln or " ERROR " in ln), maxlen=limit))
@@ -97,7 +90,6 @@ def recent_problems(limit: int = 15) -> list[str]:
 
 
 def install() -> None:
-    """Record every unhandled exception, on the main thread and on workers."""
     global _installed
     if _installed:
         return

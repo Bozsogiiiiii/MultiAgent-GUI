@@ -52,7 +52,6 @@
       cursor: pointer;
     }
 
-    /* Translucent Pixel HUD Bar */
     .hud-bar {
       position: fixed;
       top: 10px;
@@ -238,7 +237,6 @@
       cursor: not-allowed;
     }
 
-    /* Floating Permission Alerts Container */
     .perm-stack {
       position: fixed;
       top: 58px;
@@ -332,7 +330,6 @@
       padding: 5px 8px;
     }
 
-    /* Floating Agent Inspector Card */
     .inspector {
       position: fixed;
       right: 12px;
@@ -519,7 +516,6 @@
       color: var(--red);
     }
 
-    /* Hover Tooltip for Server Rack / Whiteboard / Desk */
     .hover-tip {
       position: fixed;
       z-index: 30;
@@ -563,7 +559,6 @@
       margin-right: 5px;
     }
 
-    /* Bottom-left tiny legend */
     .hud-hint {
       position: fixed;
       bottom: 10px;
@@ -577,7 +572,6 @@
       pointer-events: none;
     }
 
-    /* Subtle pixel scanline overlay */
     .scanlines {
       position: fixed;
       inset: 0;
@@ -591,7 +585,6 @@
       );
     }
 
-    /* Empty office toast CTA */
     .empty-banner {
       position: fixed;
       left: 50%;
@@ -624,7 +617,6 @@
   <canvas id="officeCanvas" aria-label="Isometric Pixel Office view"></canvas>
   <div class="scanlines" aria-hidden="true"></div>
 
-  <!-- Top Translucent Pixel HUD -->
   <header class="hud-bar">
     <div class="hud-left">
       <div class="brand">
@@ -651,7 +643,6 @@
     </div>
   </header>
 
-  <!-- Floating Permission Request Cards -->
   <section id="permStack" class="perm-stack" aria-live="polite"></section>
 
   <!-- Floating Agent Inspector Card -->
@@ -689,10 +680,8 @@
     <div id="inspFeedback" class="insp-feedback"></div>
   </aside>
 
-  <!-- Hover Tooltip -->
   <div id="hoverTip" class="hover-tip" role="tooltip"></div>
 
-  <!-- Empty Office CTA -->
   <div id="emptyBanner" class="empty-banner">
     <span>Office desks are quiet.</span>
     <button id="emptyDemoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>

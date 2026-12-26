@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Automated verification suite for Agentorium.
-
-Covers:
-  1. Static & config file existence, JSON/YAML/Python/PowerShell/JS syntax checks.
-  2. Live server.py HTTP routes (/, /static/*, /office, /designer, traversal guard).
-  3. Shared JSON contract validation (/api/state, /api/pool, /api/worktrees).
-  4. Real-time SSE stream (/api/events) for state_snapshot and live hook events.
-  5. End-to-end two-way hook bridge tests invoking hooks/mission_hook.py as a real
-     subprocess for SubagentStart, PreToolUse, PostToolUse, PermissionRequest (allow
-     and deny round-trips), and offline fail-open behavior.
-  6. /api/prompt message append + simulated agent reply, /api/agents creation.
-  7. /api/demo/start multi-agent hierarchy + live PermissionRequest, and /api/demo/stop.
-"""
 
 from __future__ import annotations
 
@@ -92,8 +79,6 @@ def _http_json(
 
 
 class SSEReader:
-    """Background SSE reader collecting (event_name, parsed_data) tuples."""
-
     def __init__(self, url: str) -> None:
         self.url = url
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
@@ -163,11 +148,8 @@ class SSEReader:
 
 
 class TestStaticAndConfigs(unittest.TestCase):
-    """Checklist Item 1: File existence and static syntax validation."""
-
     def test_required_files_exist(self) -> None:
         required = [
-            # Phase 1
             "configs/cliproxy-config.yaml",
             "configs/ccr-config.json",
             "configs/claude-hooks.json",
@@ -182,17 +164,14 @@ class TestStaticAndConfigs(unittest.TestCase):
             "configs/github.json",
             "configs/report.json",
             "VERSION",
-            # Phase 2
             "static/index.html",
             "static/styles.css",
             "static/app.js",
             "start.ps1",
-            # Phase 3
             "static/office.html",
             "static/office.js",
             "scripts/install-hooks.ps1",
             "scripts/sync-ccr-config.py",
-            # Phase 4 — Unified Agentorium + Native 3D/2D Offices
             "static/office3d.js",
             "static/office2d_embed.js",
             "static/vendor/three/three.module.js",
@@ -286,8 +265,6 @@ class TestStaticAndConfigs(unittest.TestCase):
 
 
 class TestMissionControlIntegration(unittest.TestCase):
-    """Checklist Item 2: Live server HTTP, SSE, two-way hooks, prompts, and Demo Swarm."""
-
     proc: subprocess.Popen[str]
     port: int
     base_url: str
@@ -318,7 +295,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        # Wait until /api/state responds
         deadline = time.monotonic() + 10.0
         last_err: Exception | None = None
         while time.monotonic() < deadline:
@@ -404,7 +380,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             text = body.decode("utf-8", errors="replace")
             self.assertIn(marker, text, f"Expected marker '{marker}' not found in {path}")
 
-        # Verify local asset links in /designer (if any) do not 404
         _st, _hdr, designer_body = _http_request(f"{self.base_url}/designer")
         designer_html = designer_body.decode("utf-8", errors="replace")
         local_assets = re.findall(r'(?:src|href)=["\']((?:/designer/|\./)[^"\']+\.(?:js|css|svg|png))["\']', designer_html)
@@ -413,7 +388,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             st, _h, _b = _http_request(f"{self.base_url}{asset_path}")
             self.assertEqual(st, 200, f"Designer asset returned {st}: {asset_path}")
 
-        # Path traversal protection
         st, _h, _b = _http_request(f"{self.base_url}/static/..%2Fserver.py")
         self.assertIn(st, (403, 404), f"Traversal should be blocked, got {st}")
 
@@ -446,7 +420,6 @@ class TestMissionControlIntegration(unittest.TestCase):
         else:
             self.assertIsInstance(worktrees_resp, list)
 
-        # Claw3D status endpoint
         st, claw_status = _http_json(f"{self.base_url}/api/claw3d/status")
         self.assertEqual(st, 200)
         for key in ("installed", "built", "running", "port", "url", "bridge_running", "bridge_port"):
@@ -459,7 +432,6 @@ class TestMissionControlIntegration(unittest.TestCase):
         self.assertIsInstance(claw_status["bridge_port"], int)
         self.assertTrue(str(claw_status["url"]).startswith("http://127.0.0.1:"))
 
-        # Claw3D direct HTTP runtime seam endpoints
         st, health = _http_json(f"{self.base_url}/health")
         self.assertEqual(st, 200)
         self.assertTrue(health.get("ok"))
@@ -487,12 +459,10 @@ class TestMissionControlIntegration(unittest.TestCase):
         sse = SSEReader(f"{self.base_url}/api/events")
         sse.start()
         try:
-            # 1) Immediate state_snapshot on connect
             snap = sse.wait_for("state_snapshot", timeout=5.0)
             self.assertIn("agents", snap)
             self.assertIn("pool", snap)
 
-            # 1b) SessionStart and UserPromptSubmit via real mission_hook.py subprocess
             res = self._run_hook({
                 "hook_event_name": "SessionStart",
                 "source": "startup",
@@ -520,7 +490,6 @@ class TestMissionControlIntegration(unittest.TestCase):
                 timeout=5.0,
             )
 
-            # 2) SubagentStart via real mission_hook.py subprocess
             agent_id = "hook-worker-1"
             res = self._run_hook({
                 "hook_event_name": "SubagentStart",
@@ -541,7 +510,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             pm = next((a for a in st_after_hook["agents"] if a["id"] == "pm"), None)
             self.assertIsNotNone(pm, "Root 'pm' agent should be auto-created on first hook")
 
-            # 3) PreToolUse via real mission_hook.py subprocess
             res = self._run_hook({
                 "hook_event_name": "PreToolUse",
                 "agent_id": agent_id,
@@ -556,7 +524,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             )
             self.assertEqual(ev_pre["status"], "Running")
 
-            # 4) PostToolUse via real mission_hook.py subprocess
             res = self._run_hook({
                 "hook_event_name": "PostToolUse",
                 "agent_id": agent_id,
@@ -570,7 +537,6 @@ class TestMissionControlIntegration(unittest.TestCase):
                 timeout=5.0,
             )
 
-            # 5) Two-way PermissionRequest -> ALLOW round-trip
             allow_result: dict[str, Any] = {}
 
             def run_perm_hook(target_dict: dict[str, Any], cmd_str: str) -> None:
@@ -597,12 +563,10 @@ class TestMissionControlIntegration(unittest.TestCase):
             )
             req_id = perm_ev["request_id"]
 
-            # Agent must now be Blocked
             _st, cur_state = _http_json(f"{self.base_url}/api/state")
             cur_agent = next(a for a in cur_state["agents"] if a["id"] == agent_id)
             self.assertEqual(cur_agent["status"], "Blocked")
 
-            # Resolve ALLOW via API
             st, resolved = _http_json(
                 f"{self.base_url}/api/permission/{req_id}/resolve",
                 method="POST",
@@ -624,7 +588,6 @@ class TestMissionControlIntegration(unittest.TestCase):
                 timeout=5.0,
             )
 
-            # 6) Two-way PermissionRequest -> DENY round-trip
             deny_result: dict[str, Any] = {}
             t_deny = threading.Thread(target=run_perm_hook, args=(deny_result, "rm -rf /tmp/nope"))
             t_deny.start()
@@ -650,7 +613,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             self.assertEqual(out_deny["hookSpecificOutput"]["decision"]["behavior"], "deny")
             self.assertIn("Blocked by test policy", out_deny["hookSpecificOutput"]["decision"]["message"])
 
-            # Verify agent moved to Waiting on deny
             _st, cur_state2 = _http_json(f"{self.base_url}/api/state")
             cur_agent2 = next(a for a in cur_state2["agents"] if a["id"] == agent_id)
             self.assertEqual(cur_agent2["status"], "Waiting")
@@ -696,7 +658,6 @@ class TestMissionControlIntegration(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(prompt_resp["ok"])
 
-        # Wait for simulated agent response to arrive in messages
         deadline = time.monotonic() + 8.0
         saw_user = False
         saw_agent = False
@@ -720,12 +681,10 @@ class TestMissionControlIntegration(unittest.TestCase):
         self.assertTrue(started["ok"])
         self.assertTrue(started["demo_running"])
 
-        # Verify hierarchy (PM + 4 subagents)
         _st, state = _http_json(f"{self.base_url}/api/state")
         agent_ids = {a["id"] for a in state["agents"]}
         self.assertTrue({"pm", "arch", "backend", "researcher", "qa"}.issubset(agent_ids))
 
-        # Wait for the live PermissionRequest spawned by the Demo Swarm
         deadline = time.monotonic() + 18.0
         pending_perm = None
         while time.monotonic() < deadline:
@@ -737,7 +696,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             time.sleep(0.3)
         self.assertIsNotNone(pending_perm, "Demo Swarm did not trigger a live PermissionRequest")
 
-        # Stop demo cleanly
         st, stopped = _http_json(f"{self.base_url}/api/demo/stop", method="POST", json_body={})
         self.assertEqual(st, 200)
         self.assertTrue(stopped["ok"])
@@ -775,13 +733,11 @@ class TestMissionControlIntegration(unittest.TestCase):
             )
             self.assertEqual(ev_user["message"]["text"], "Hello from Claw3D 3D Office")
 
-            # Verify agent was auto-created with Running status
             _st, st_after_user = _http_json(f"{self.base_url}/api/state")
             ag = next((a for a in st_after_user["agents"] if a["id"] == agent_id), None)
             self.assertIsNotNone(ag, "Claw3D message should auto-create agent if missing")
             self.assertEqual(ag["status"], "Running")
 
-            # Mirror assistant reply with Waiting status (must NOT trigger duplicate simulated reply)
             st, resp_agent = _http_json(
                 f"{self.base_url}/api/claw3d/message",
                 method="POST",
@@ -806,7 +762,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             self.assertEqual(ag_final["status"], "Waiting")
             self.assertEqual(len(ag_final["messages"]), 2, f"Expected exactly 2 mirrored messages, got {ag_final['messages']}")
 
-            # Invalid payloads return 400
             st_bad_sender, _ = _http_json(
                 f"{self.base_url}/api/claw3d/message",
                 method="POST",
@@ -823,7 +778,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             sse.stop()
 
     def test_08_team_deploy_and_broadcast(self) -> None:
-        # Reset first so we confirm pm root is auto-ensured on deploy
         st_reset, reset_resp = _http_json(f"{self.base_url}/api/state/reset", method="POST", json_body={})
         self.assertEqual(st_reset, 200)
         self.assertTrue(reset_resp.get("ok"))
@@ -880,7 +834,6 @@ class TestMissionControlIntegration(unittest.TestCase):
             self.assertIn("pm", ids, "Root 'pm' should be auto-created by /api/team/deploy")
             self.assertTrue({"System Architect", "Backend Engineer", "QA Automator"}.issubset(names))
 
-            # Invalid empty payload returns 400
             st_bad, bad_resp = _http_json(
                 f"{self.base_url}/api/team/deploy",
                 method="POST",
@@ -893,8 +846,6 @@ class TestMissionControlIntegration(unittest.TestCase):
 
 
 class TestLocalPersistenceAndReset(unittest.TestCase):
-    """Verify atomic disk persistence (data/mission_state.json), ui_prefs, restart recovery, and reset."""
-
     _state_file = REPO_ROOT / "data" / "mission_state.json"
 
     def setUp(self) -> None:
@@ -957,7 +908,6 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
                 proc.wait(timeout=3)
 
     def test_persistence_across_restart_and_reset(self) -> None:
-        # 1) Start first server instance, create agent + messages + update ui_prefs
         proc1, url1 = self._start_server()
         sse = SSEReader(f"{url1}/api/events")
         sse.start()
@@ -976,7 +926,6 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
             prefs_ev = sse.wait_for("prefs_update", timeout=5.0)
             self.assertEqual(prefs_ev.get("visual_mode"), "office3d")
 
-            # Invalid visual_mode must return 400
             st_bad, _ = _http_json(
                 f"{url1}/api/prefs",
                 method="POST",
@@ -1013,13 +962,11 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
         finally:
             sse.stop()
 
-        # Verify state file was persisted atomically on disk
         self.assertTrue(self._state_file.is_file(), "data/mission_state.json was not written")
         disk_data = json.loads(self._state_file.read_text(encoding="utf-8"))
         self.assertEqual(disk_data.get("ui_prefs", {}).get("visual_mode"), "office3d")
         self.assertIn(ag_id, disk_data.get("agents", {}))
 
-        # 2) Stop server #1 and start server #2 to verify clean restore
         self._stop_server(proc1)
         proc2, url2 = self._start_server()
 
@@ -1029,14 +976,12 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
         restored_ag = next((a for a in restored["agents"] if a["id"] == ag_id), None)
         self.assertIsNotNone(restored_ag, "Persisted agent was not restored after restart")
         self.assertEqual(restored_ag["name"], "Persistent Worker")
-        # Stale Running status from previous process must be restored cleanly as Waiting
         self.assertEqual(restored_ag["status"], "Waiting")
         self.assertTrue(
             any("Remember this message after restart" in m.get("text", "") for m in restored_ag["messages"]),
             "Persisted chat messages were not restored",
         )
 
-        # 3) Reset state via POST /api/state/reset and confirm clean clear on disk & after restart
         st_rst, rst_resp = _http_json(f"{url2}/api/state/reset", method="POST", json_body={})
         self.assertEqual(st_rst, 200)
         self.assertTrue(rst_resp.get("ok"))
@@ -1045,7 +990,6 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
         self.assertEqual(after_reset["agents"], [])
         self.assertEqual(after_reset["permissions"], [])
         self.assertEqual(after_reset["activities"], [])
-        # ui_prefs preserved across state reset
         self.assertEqual(after_reset["ui_prefs"]["visual_mode"], "office3d")
 
         self._stop_server(proc2)
@@ -1057,8 +1001,6 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
 
 
 class TestReporter(unittest.TestCase):
-    """Error reports must never carry secrets or personal data."""
-
     def test_report_is_redacted(self) -> None:
         sys.path.insert(0, str(REPO_ROOT))
         import reporter
@@ -1074,8 +1016,6 @@ class TestReporter(unittest.TestCase):
 
 
 class TestErrorCodes(unittest.TestCase):
-    """Known provider errors get an understandable code."""
-
     def test_classification(self) -> None:
         sys.path.insert(0, str(REPO_ROOT))
         from errorcodes import classify

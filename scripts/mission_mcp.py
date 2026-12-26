@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Agentorium — Stdio MCP Server (Python 3.12 stdlib only).
-
-Exposes live Agentorium GUI agent coordination tools to every Claude Code
-agent spawned inside Agentorium, enabling full awareness of sibling agents,
-live team/harness creation, model selection, configuration, and delegation.
-
-Reads newline-delimited JSON-RPC 2.0 from sys.stdin.buffer and writes responses
-strictly to sys.stdout.buffer in UTF-8. Never print diagnostics to stdout.
-"""
 
 from __future__ import annotations
 
@@ -119,7 +110,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "route_primary": {
                     "type": "string",
-                    "description": "Optional primary CCR route from list_available_models (e.g. 'cliproxy,acct-8fe3ff44/claude-sonnet-5-6').",
+                    "description": "Optional primary CCR route from list_available_models (e.g. 'cliproxy,acct-xxxxxxxx/claude-sonnet-5-6').",
                 },
                 "route_fallback_1": {"type": "string", "description": "Optional Fallback #1 CCR route."},
                 "route_fallback_2": {"type": "string", "description": "Optional Fallback #2 CCR route."},

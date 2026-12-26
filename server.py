@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""Agentorium — Two-Way Orchestrator Server (Python 3.12 stdlib only).
-
-Serves:
-  - Agentorium UI (/)
-  - Pixel Office (/office)
-  - Agent Designer (/designer)
-  - Static assets (/static/<path>)
-  - REST + SSE API (/api/*) for live hooks, two-way PermissionRequests,
-    prompts, Git worktrees, provider pool status, and interactive Demo Swarm.
-"""
 
 from __future__ import annotations
 
@@ -64,7 +54,6 @@ _CLAW3D_PROC: subprocess.Popen[bytes] | None = None
 _CLAW3D_BRIDGE_PROC: subprocess.Popen[bytes] | None = None
 _MC_SERVER_PORT: int | None = None
 
-# Ensure consistent MIME types across Windows/Linux registries
 EXTRA_MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
@@ -95,7 +84,6 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-# System chat messages that describe a failed model call (they get a report button).
 MODEL_ERROR_RE = re.compile(
     r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ hiba \("
 )
@@ -126,7 +114,6 @@ def slugify(text: str, fallback: str = "agent") -> str:
 
 
 def load_dotenv(path: Path = ENV_FILE) -> None:
-    """Load key=value pairs from .env without overriding real process env vars."""
     with _ENV_LOCK:
         if not path.is_file():
             return
@@ -151,11 +138,9 @@ def load_dotenv(path: Path = ENV_FILE) -> None:
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                 val = val[1:-1]
             seen_keys.add(key)
-            # Never override pre-existing real env vars; allow refreshing keys from .env
             if key not in os.environ or key in _DOTENV_LOADED_KEYS:
                 os.environ[key] = val
                 _DOTENV_LOADED_KEYS.add(key)
-        # Clear keys that were removed from .env (only ones we loaded from .env)
         for stale in list(_DOTENV_LOADED_KEYS - seen_keys):
             os.environ.pop(stale, None)
             _DOTENV_LOADED_KEYS.discard(stale)
@@ -393,7 +378,6 @@ atexit.register(stop_claw3d_process)
 
 
 def ensure_claw3d_bridge_running(wait_seconds: float = 3.0) -> tuple[bool, dict[str, Any]]:
-    """Ensure the Agentorium <-> Claw3D WS gateway bridge is running."""
     global _CLAW3D_BRIDGE_PROC
     bridge_port = _claw3d_bridge_port()
     if check_tcp_port("127.0.0.1", bridge_port, timeout=0.3):
@@ -486,7 +470,6 @@ def start_claw3d_server(wait_seconds: float = 4.0) -> tuple[bool, dict[str, Any]
     port = int(status["port"])
     bridge_port = int(status["bridge_port"])
     with _CLAW3D_LOCK:
-        # Double-check after acquiring lock
         if _CLAW3D_PROC is not None and _CLAW3D_PROC.poll() is None:
             pass
         else:
@@ -865,7 +848,6 @@ _CCR_PROVIDER_LABELS = {
 
 
 def decode_ccr_model(raw_model: str) -> tuple[str, str]:
-    """Decode CCR hex-encoded model IDs (e.g. anthropic/claude-ccr-h...) into (model, provider)."""
     s = (raw_model or "").strip()
     if not s:
         return ("claude-sonnet-4-5", "Claude Desktop")
@@ -891,7 +873,6 @@ def decode_ccr_model(raw_model: str) -> tuple[str, str]:
 
 
 def _claude_desktop_session_roots() -> list[Path]:
-    """Return existing Claude Desktop local-agent-mode-sessions directories."""
     override = (os.environ.get("CLAUDE_DESKTOP_SESSIONS_DIR") or "").strip()
     if override:
         p = Path(override).expanduser()
@@ -1290,7 +1271,6 @@ def _update_dotenv_file(
     clear_keys: list[str],
     path: Path = ENV_FILE,
 ) -> dict[str, Any]:
-    """Safely update/append/clear allowed keys in .env preserving comments and unrelated entries."""
     clean_updates: dict[str, str] = {}
     for k, v in (updates or {}).items():
         key = str(k or "").strip()
@@ -1465,7 +1445,6 @@ _DATED_CLAUDE_RE = re.compile(r"^(?:[^/]+/)?claude-.*-202[45]\d{4}$", re.IGNOREC
 
 
 def _ensure_account_prefix(fpath: Path, meta: dict[str, Any]) -> str:
-    """Ensure CLIProxyAPI OAuth token JSON has a stable 'prefix' for per-account routing."""
     import hashlib
 
     existing = str(meta.get("prefix") or "").strip().lower()
@@ -1510,7 +1489,6 @@ def _load_routing_config() -> dict[str, str]:
                     return defaults
             except (OSError, ValueError, json.JSONDecodeError):
                 pass
-    # Fallback to live CCR SQLite Router values if routing_config.json doesn't exist yet
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
@@ -1572,7 +1550,6 @@ _CCR_SETTINGS_ENV_KEYS = (
 
 
 def _get_ccr_gateway_api_key() -> str:
-    """Return the local CCR gateway API key from config.sqlite or env. Never log/expose."""
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
@@ -1613,7 +1590,6 @@ def _is_claude_desktop_running() -> bool:
 
 
 def get_claude_app_mode_status() -> dict[str, Any]:
-    """Inspect whether regular Claude Desktop & CLI are in native mode or routed via CCR."""
     ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
     localappdata = os.environ.get("LOCALAPPDATA", "")
     claude_desktop_3p = False
@@ -1702,7 +1678,6 @@ def _clean_claude_settings_to_native() -> None:
 
 
 def _disable_claude_desktop_3p_files() -> None:
-    """Remove CCR 3P gateway pointers from Claude Desktop & CCR takeover metadata."""
     localappdata = os.environ.get("LOCALAPPDATA", "")
     if localappdata:
         desk_cfg = Path(localappdata) / "Claude-3p" / "claude_desktop_config.json"
@@ -1754,7 +1729,6 @@ def _disable_claude_desktop_3p_files() -> None:
 
 
 def set_claude_app_mode(mode: str) -> dict[str, Any]:
-    """Switch regular Claude Desktop & CLI between native Anthropic mode and CCR 3P Gateway mode."""
     norm = str(mode or "").strip().lower()
     if norm not in ("native", "ccr_3p"):
         return {"ok": False, "error": f"Érvénytelen mód: {mode}"}
@@ -1797,7 +1771,6 @@ def _model_matches_oauth_provider(model_id: str, provider: str) -> bool:
 
 
 def build_models_catalog() -> dict[str, Any]:
-    """Build grouped per-account, round-robin pool, and API provider model catalog."""
     load_dotenv()
     accounts = _list_cliproxy_oauth_accounts()
     raw_live = _fetch_cliproxy_live_models()
@@ -1815,7 +1788,6 @@ def build_models_catalog() -> dict[str, Any]:
     groups: list[dict[str, Any]] = []
     by_route: dict[str, dict[str, Any]] = {}
 
-    # 1. Per-account pinned OAuth groups (e.g. Claude · acct-xxxxxxxx)
     provider_counts: dict[str, int] = {}
     for acc in accounts:
         pid = str(acc.get("provider") or "").lower()
@@ -1851,7 +1823,6 @@ def build_models_catalog() -> dict[str, Any]:
             "options": options,
         })
 
-    # 2. Round-Robin pool groups per OAuth provider
     for spec in OAUTH_PROVIDERS:
         pid = spec["id"]
         cnt = provider_counts.get(pid, 0)
@@ -1880,7 +1851,6 @@ def build_models_catalog() -> dict[str, Any]:
             "options": options,
         })
 
-    # 3. Configured API provider groups (built-in + extra/custom)
     ccr_cfg_path = BASE_DIR / "configs" / "ccr-config.json"
     ccr_providers: list[dict[str, Any]] = []
     if ccr_cfg_path.is_file():
@@ -1954,7 +1924,6 @@ def build_models_catalog() -> dict[str, Any]:
 
 
 def _list_cliproxy_oauth_accounts() -> list[dict[str, Any]]:
-    """Return ONLY non-secret metadata for saved CLIProxyAPI OAuth token JSON files."""
     labels = _load_account_labels()
     accounts: list[dict[str, Any]] = []
     seen_names: set[str] = set()
@@ -2219,8 +2188,6 @@ def _sync_and_reload_ccr() -> dict[str, Any]:
 
 
 class OAuthLoginManager:
-    """Thread-safe manager for a single active CLIProxyAPI OAuth login subprocess."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
@@ -2349,7 +2316,6 @@ class OAuthLoginManager:
         )
         reader.start()
 
-        # Brief wait so auth_url / device_code often arrives in the first HTTP response
         deadline = time.monotonic() + 1.8
         while time.monotonic() < deadline:
             with self._lock:
@@ -2593,7 +2559,6 @@ def _safe_pct(remaining: float, limit: float) -> float:
 
 
 def _query_ccr_local_usage() -> dict[str, dict[str, Any]]:
-    """Read local CCR usage.sqlite (read-only) and aggregate requests/tokens/cost per provider."""
     appdata = os.environ.get("APPDATA", "")
     if not appdata:
         return {}
@@ -3281,7 +3246,7 @@ class MissionControlState:
         with self.lock:
             agents_list = [self._clone_agent(a) for a in self.agents.values()]
             perms_list = [dict(p) for p in self.permissions.values()]
-            perms_list.reverse()  # newest first
+            perms_list.reverse()
             return {
                 "project_dir": self.project_dir,
                 "ui_prefs": dict(self.ui_prefs),
@@ -3334,7 +3299,6 @@ class MissionControlState:
         return {"ok": True}
 
     def _snapshot_current_claude_desktop_offsets(self) -> None:
-        """Record EOF offsets for all existing Claude Desktop audit.jsonl files."""
         updates: dict[str, int] = {}
         for root in _claude_desktop_session_roots():
             try:
@@ -3380,7 +3344,6 @@ class MissionControlState:
         return ""
 
     def start_watchers(self) -> None:
-        """Start background Claude Desktop session watcher (idempotent)."""
         if os.environ.get("MISSION_CONTROL_DISABLE_WATCHERS") == "1":
             return
         with self.lock:
@@ -3396,7 +3359,6 @@ class MissionControlState:
             thread.start()
 
     def stop_watchers(self) -> None:
-        """Stop background Claude Desktop session watcher."""
         self._watcher_stop_event.set()
         with self.lock:
             thread = self._watcher_thread
@@ -3414,7 +3376,6 @@ class MissionControlState:
                 break
 
     def sync_claude_desktop_sessions(self) -> None:
-        """Poll Claude Desktop local-agent-mode audit.jsonl files and mirror live events."""
         stale_cutoff = time.time() - (12 * 3600)
         offsets_dirty = False
 
@@ -4154,7 +4115,6 @@ class MissionControlState:
         return agent
 
     def _resolve_hook_agent_id(self, event_name: str, payload: dict[str, Any]) -> tuple[str, bool]:
-        """Return (agent_id, is_subagent)."""
         explicit_id = payload.get("agent_id") or payload.get("subagent_id")
         if isinstance(explicit_id, str) and explicit_id.strip():
             aid = explicit_id.strip()
@@ -4209,7 +4169,6 @@ class MissionControlState:
         with self.lock:
             self.permissions[req_id] = perm
             self.permission_events[req_id] = ev
-            # Prune oldest resolved entries if table grows too large
             if len(self.permissions) > self.max_permissions:
                 for old_id in list(self.permissions.keys()):
                     if self.permissions[old_id]["status"] != "pending":
@@ -4302,7 +4261,6 @@ class MissionControlState:
             if perm is None:
                 return None
             if perm["status"] == "pending":
-                # Timed out waiting for user decision
                 needs_timeout_resolve = True
             else:
                 needs_timeout_resolve = False
@@ -4504,12 +4462,6 @@ class MissionControlState:
         status: str | None = None,
         agent_name: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
-        """Mirror a live Claw3D 3D office message into Agentorium without triggering a reply.
-
-        Accepts sender in ("user", "agent", "tool", "system") and optional status in
-        ("Running", "Waiting", "Blocked", "Completed"). Auto-creates the target agent
-        (or defaults to "pm") so chat history, activity feed, and SSE subscribers stay synced.
-        """
         clean_text = (text or "").strip()
         if not clean_text:
             return False, {"ok": False, "error": "text is required"}
@@ -4637,7 +4589,6 @@ class MissionControlState:
             self._run_live_claude_prompt(agent_id, agent_snapshot, prompt_text, claude_bin, cwd)
             return
 
-        # Simulated realistic response with tool call + final reply
         role = agent_snapshot.get("role", "Agent")
         model = agent_snapshot.get("model", "model")
         worktree = agent_snapshot.get("worktree", "main")
@@ -4715,10 +4666,6 @@ class MissionControlState:
         timeout_seconds: float = 120.0,
         suppress_error_bubble: bool = False,
     ) -> tuple[int, str, bool, bool, str]:
-        """Run claude -p with stream-json output, streaming events live to chat + SSE.
-
-        Returns (exit_code, stderr_text, emitted_valid_reply, is_api_error, error_summary).
-        """
         stderr_chunks: list[str] = []
         streamed_texts: list[str] = []
         plain_lines: list[str] = []
@@ -5221,7 +5168,6 @@ class MissionControlState:
             self.upsert_agent(agent_id, status="Waiting")
 
     def start_demo(self) -> dict[str, Any]:
-        # Stop any active demo run cleanly
         self.stop_demo(silent=True)
 
         with self.lock:
@@ -5357,7 +5303,6 @@ class MissionControlState:
         return {"ok": True, "demo_running": False}
 
     def _sleep_cancelable(self, seconds: float, stop_ev: threading.Event) -> bool:
-        """Sleep up to `seconds`; return True if cancelled."""
         return stop_ev.wait(timeout=seconds)
 
     def _run_demo_swarm(self, run_id: int, stop_ev: threading.Event) -> None:
@@ -5382,7 +5327,6 @@ class MissionControlState:
             return not self._sleep_cancelable(delay, stop_ev)
 
         try:
-            # Wave 1: PM dispatches tasks
             if not step_msg(
                 "pm",
                 "Sprint goal: ship the two-way webhook approval pipeline across 4 isolated Git worktrees.",
@@ -5393,7 +5337,6 @@ class MissionControlState:
             if not step_tool("pm", "Project Manager", "Dispatch", "Assigned tasks to Architecture, Backend, Researcher, QA", 1.2):
                 return
 
-            # Wave 2: Parallel kickoff updates
             if not step_tool("researcher", "Repo Researcher", "Grep", "Scanning hooks/ & server.py for PermissionRequest flow", 1.1):
                 return
             if not step_tool("arch", "Architecture", "Read", "Reviewing SSE event schema & state contracts", 1.1):
@@ -5424,7 +5367,6 @@ class MissionControlState:
             ):
                 return
 
-            # Wave 3: Real interactive PermissionRequest (genuinely waits for Approve/Deny!)
             if not active():
                 return
             perm = self.create_permission_request(
@@ -5441,7 +5383,6 @@ class MissionControlState:
             req_id = perm["request_id"]
             decision = "timeout"
 
-            # Wait up to 120s for user click OR demo stop
             deadline = time.monotonic() + 120.0
             with self.lock:
                 perm_ev = self.permission_events.get(req_id)
@@ -5461,7 +5402,6 @@ class MissionControlState:
             if decision == "timeout":
                 self.resolve_permission(req_id, "timeout", "Demo permission window timed out")
 
-            # Wave 4: Continue based on real decision
             if decision == "allow":
                 if not step_tool("backend", "Backend", "Bash", "pytest tests/test_mission_control.py → 14 passed in 1.82s", 1.8):
                     return
@@ -5692,7 +5632,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Ensure root-relative asset references (e.g. /assets/index.js) resolve under /designer/
         html = DESIGNER_ROOT_ATTR_RE.sub(r'\1/designer/\2', html)
         self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8", status=HTTPStatus.OK)
 
@@ -5750,7 +5689,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         path = unquote(parsed.path)
         query = parse_qs(parsed.query)
 
-        # HTML & static routes
         if path == "/":
             target = STATIC_DIR / "index.html"
             if target.is_file():
@@ -5787,7 +5725,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_bytes(b"", "image/x-icon", status=HTTPStatus.NO_CONTENT)
             return
 
-        # Claw3D direct HTTP runtime seam endpoints
         if path == "/health":
             snap = STATE.snapshot()
             self._send_json({
@@ -5870,7 +5807,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # API GET routes
         if path == "/api/state":
             self._send_json(STATE.snapshot())
             return
@@ -6007,7 +5943,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/log/open":
                 applog.LOG_DIR.mkdir(parents=True, exist_ok=True)
                 if os.name == "nt":
-                    os.startfile(applog.LOG_DIR)  # type: ignore[attr-defined]
+                    os.startfile(applog.LOG_DIR)
                 self._send_json({"ok": True})
                 return
 
@@ -6394,7 +6330,6 @@ class MissionHTTPServer(ThreadingHTTPServer):
 
 
 def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServer:
-    """Create and return a configured MissionHTTPServer instance."""
     global _MC_SERVER_PORT
     applog.install()
     load_dotenv()
@@ -6407,7 +6342,6 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServe
 
 
 def _report_for_message(body: dict[str, Any]) -> str | None:
-    """Build a report from a stored error message; clients only add a note."""
     agent_id = str(body.get("agent_id") or "")
     message_id = str(body.get("message_id") or "")
     with STATE.lock:
@@ -6425,7 +6359,6 @@ def _report_for_message(body: dict[str, Any]) -> str | None:
 
 
 def _agents_busy() -> bool:
-    """True while restarting would interrupt work or an OAuth login."""
     snap = STATE.snapshot()
     if any(str(p.get("status", "")).lower() == "pending" for p in snap.get("permissions") or []):
         return True

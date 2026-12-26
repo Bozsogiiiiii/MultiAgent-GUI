@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""GitHub sign-in with the OAuth device flow (Python 3.12 stdlib only).
-
-The developer registers an OAuth App with "Device Flow" enabled and puts its
-public client id in ``configs/github.json``. Sign-in is required only once that
-id is set. The token is stored in ``.auth/github.json``, DPAPI-encrypted on
-Windows.
-"""
 
 from __future__ import annotations
 
@@ -46,7 +39,6 @@ def config() -> dict[str, str]:
 
 
 def _dpapi(data: bytes, protect: bool) -> bytes:
-    """Encrypt or decrypt for the current Windows user."""
     if os.name != "nt":
         return data
 
@@ -112,7 +104,6 @@ def _set(**changes: Any) -> None:
 
 
 def start() -> dict[str, Any]:
-    """Ask GitHub for a device code and wait for the user in the background."""
     global _generation
     cfg = config()
     if not cfg["client_id"]:
@@ -143,7 +134,7 @@ def _poll(generation: int, client_id: str, device_code: str, interval: int, expi
     while time.monotonic() < deadline:
         time.sleep(interval)
         if generation != _generation:
-            return  # a newer attempt replaced this one
+            return
         try:
             data = _request(TOKEN_URL, {
                 "client_id": client_id,

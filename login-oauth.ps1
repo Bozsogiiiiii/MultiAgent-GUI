@@ -1,7 +1,3 @@
-<#
-.SYNOPSIS
-    Interactive multi-account OAuth login helper for CLIProxyAPI (Claude, Codex, Antigravity, Google Ultra).
-#>
 $ErrorActionPreference = "Stop"
 $RepoRoot = $PSScriptRoot
 Set-Location $RepoRoot
