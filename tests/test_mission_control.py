@@ -171,6 +171,14 @@ class TestStaticAndConfigs(unittest.TestCase):
             "hooks/mission_hook.py",
             "modal_vllm.py",
             "server.py",
+            "updater.py",
+            "reporter.py",
+            "applog.py",
+            "errorcodes.py",
+            "github_auth.py",
+            "configs/github.json",
+            "configs/report.json",
+            "VERSION",
             # Phase 2
             "static/index.html",
             "static/styles.css",
@@ -300,6 +308,7 @@ class TestMissionControlIntegration(unittest.TestCase):
         env = os.environ.copy()
         env["PORT"] = str(cls.port)
         env["HOST"] = "127.0.0.1"
+        env["MISSION_CONTROL_NO_UPDATE"] = "1"
         cls.proc = subprocess.Popen(
             [sys.executable, str(SERVER_PY)],
             cwd=str(REPO_ROOT),
@@ -914,6 +923,7 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
         env = os.environ.copy()
         env["PORT"] = str(port)
         env["HOST"] = "127.0.0.1"
+        env["MISSION_CONTROL_NO_UPDATE"] = "1"
         proc = subprocess.Popen(
             [sys.executable, str(SERVER_PY)],
             cwd=str(REPO_ROOT),
@@ -1042,6 +1052,91 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
         self.assertEqual(after_restart3["agents"], [])
         self.assertEqual(after_restart3["ui_prefs"]["visual_mode"], "office3d")
         self._stop_server(proc3)
+
+
+class TestReporter(unittest.TestCase):
+    """Error reports must never carry secrets or personal data."""
+
+    def test_report_is_redacted(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT))
+        import reporter
+
+        error = (
+            "401 Bearer abc.def-123 key=sk-ant-api03-AAAABBBBCCCC user@example.test "
+            "at C:\\Users\\Someone\\app token: zzzzzzzz1234"
+        )
+        report = reporter.build_report(error, "model-x", "prov", "1.0.0")
+        for leaked in ("abc.def", "AAAABBBB", "user@example", "Someone", "zzzzzzzz"):
+            self.assertNotIn(leaked, report)
+        self.assertIn("model-x", report)
+
+
+class TestErrorCodes(unittest.TestCase):
+    """Known provider errors get an understandable code."""
+
+    def test_classification(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT))
+        from errorcodes import classify
+
+        cases = {
+            "You've hit your limit · resets 3pm": "MC-LIMIT",
+            "API Error: 429 rate_limit_error": "HTTP 429",
+            "API Error: 401 invalid x-api-key": "HTTP 401",
+            "API Error: 529 overloaded_error": "HTTP 529",
+            "API Error: 400 prompt is too long": "MC-CONTEXT",
+            "connect ECONNREFUSED 127.0.0.1:3456": "MC-NETWORK",
+            "something odd": "MC-UNKNOWN",
+        }
+        for text, code in cases.items():
+            self.assertEqual(classify(text)["code"], code, text)
+
+
+class TestUpdater(unittest.TestCase):
+    """Auto-updater: version ordering and zip-update safety."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        sys.path.insert(0, str(REPO_ROOT))
+        import updater
+
+        self.updater = updater
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_version_ordering(self) -> None:
+        key = self.updater.version_key
+        self.assertGreater(key("1.10.0"), key("1.9.9"))
+        self.assertEqual(key("1.1"), key("1.1.0"))
+        self.assertEqual(key("garbage"), (0, 0, 0, 0))
+
+    def test_zip_traversal_is_rejected(self) -> None:
+        import zipfile
+
+        archive = self.root / "bad.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("repo-x/../../evil.txt", "x")
+        with self.assertRaises(RuntimeError):
+            self.updater._extract_zip(archive, self.root / "staging")
+
+    def test_apply_keeps_user_data(self) -> None:
+        app, staging = self.root / "app", self.root / "staging"
+        files = {".env": "secret", "configs/cliproxy-config.yaml": "mine", "server.py": "old"}
+        for base, suffix in ((app, ""), (staging, "-new")):
+            for rel, text in files.items():
+                path = base / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text + suffix, encoding="utf-8")
+        original = self.updater.BASE_DIR
+        self.updater.BASE_DIR = app
+        try:
+            self.updater._apply_staged(staging, self.root / "backup")
+        finally:
+            self.updater.BASE_DIR = original
+        self.assertEqual((app / ".env").read_text(encoding="utf-8"), "secret")
+        self.assertEqual((app / "configs/cliproxy-config.yaml").read_text(encoding="utf-8"), "mine")
+        self.assertEqual((app / "server.py").read_text(encoding="utf-8"), "old-new")
 
 
 if __name__ == "__main__":

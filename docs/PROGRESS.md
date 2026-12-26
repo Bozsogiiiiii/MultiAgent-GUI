@@ -66,6 +66,11 @@ Ez a fájl dokumentálja, mi készült el, hol tart a projekt jelenleg, milyen s
 
 ## Changelog (2026-12-26)
 
+- **Hibajelentő gomb:** `reporter.py`, `configs/report.json`, `/api/report/preview|send`. **Teendő:** a Discord webhook URL még üres. A `static/vendor/three/` bekerült a repóba (`.gitignore`: `/vendor/`).
+
+- **v1.1.0 — auto-update:** `updater.py`, `VERSION`, *Beállítások → Frissítés* fül, verziójelvény, `/api/update/*`; `start.ps1` 42-es kilépési kódra újraindít. Ellenőrizve: 17 teszt, zip-frissítés + újraindítás a meglévő EXE-vel (másolaton, hamis kiadással), git fast-forward. **Nem ellenőrzött:** valódi GitHub letöltés tokennel, EXE újraépítés frissítés közben, `start.ps1` újraindítási hurok.
+- **Nyitott:** a GitHub repó hitelesítés nélkül 404 (privát).
+
 1. **CCR timeout javítás:** Megszüntetve a Claude Desktop `Inference — No answer in time` (`127.0.0.1:3456/v1/messages`) hiba (`cliproxy` gating, működő fallback sorrend, `retryCount: 1`).
 2. **Claude Desktop session watcher:** A Cowork / `Claude-3p` élő beszélgetései megjelentek a Mission Controlban.
 3. **Multi-Account OAuth előkészítés:** `request-retry: 6`, `login-oauth.ps1` bővítve, 1. Claude fiók (`acct-4d53c50b`) csatlakoztatva és élőben ellenőrizve.
@@ -119,3 +124,9 @@ Ez a fájl dokumentálja, mi készült el, hol tart a projekt jelenleg, milyen s
 4. **Hiányzó automatikus tesztek az új funkciókra:** A Beállítások API-k, árazás, `claude-app-mode`, `_stream_claude_once` API error kezelés, MCP eszközök és deduplikálás még nem szerepelnek a `tests/test_mission_control.py`-ban.
 5. **Agent futás megszakítása GUI-ból:** Jelenleg nincs „Stop” gomb egy aktívan futó agent prompt leállításához.
 6. **Polling a `/api/agents/<id>/wait` végpontban:** `0.25s`-os `sleep` ciklus helyett `threading.Condition` szebb és gyorsabb lenne.
+## Kötelező GitHub bejelentkezés, naplózás, hibakódok (v1.1.0)
+
+- Új: `github_auth.py` (device flow, `configs/github.json`), `applog.py` (`logs/`), `errorcodes.py`; hibamagyarázat a chatben; a jelentés bejelentkezve GitHub Issue-ként megy.
+- Ellenőrizve: 19/19 teszt másolaton; a meglévő EXE elindul az új kóddal; bejelentkezési kapu, magyarázat és jelentő ablak böngészőben.
+- **Teendő:** OAuth App `client_id` a `configs/github.json`-ba (addig nincs kötelező bejelentkezés); valódi bejelentkezés és Issue-küldés nincs kipróbálva. A sidecar naplókhoz EXE újraépítés kell.
+

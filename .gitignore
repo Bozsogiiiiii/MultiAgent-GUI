@@ -19,7 +19,7 @@ venv/
 .pytest_cache/
 
 # Node / vendor build artifacts & nested repos
-vendor/
+/vendor/
 node_modules/
 
 # PyInstaller & desktop executable build outputs

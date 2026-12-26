@@ -36,6 +36,8 @@ A **Claude Mission Control (Multi-AgentUI)** egy Windows 11-es, Python 3.12 stdl
 9. **CCR újraindítás:** A `ccr restart` nem létezik — mindig `ccr stop` majd `ccr start`.
 10. **Tesztek előtt állítsd le a `ClaudeMissionControl.exe`-t**, mert a tesztkészlet ideiglenesen menti és törli a `data/mission_state.json` fájlt.
 
+11. **Kiadás = verzióemelés:** az auto-frissítő (`updater.py`) a `main` ágon lévő `VERSION` fájlt figyeli. Felhasználóknak szánt változtatásnál emeld a verziót, különben nem terjed el. A `desktop_app.py` / ikon módosítása EXE újraépítést is jelent.
+
 ## Alapparancsok
 
 ```powershell

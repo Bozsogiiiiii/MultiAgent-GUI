@@ -35,6 +35,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from updater import UPDATER
+import applog
+import errorcodes
+import github_auth
+import reporter
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = BASE_DIR / "data"
@@ -86,6 +94,10 @@ for ext, mime in EXTRA_MIME_TYPES.items():
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+# System chat messages that describe a failed model call (they get a report button).
+MODEL_ERROR_RE = re.compile(
+    r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ hiba \("
 )
 DESIGNER_ROOT_ATTR_RE = re.compile(
     r'((?:src|href)=["\'])/(?!designer/|/|api/|static/|office|https?:|data:|#)([^"\']*)',
@@ -3788,6 +3800,7 @@ class MissionControlState:
             "agent_name": agent_name,
             "message": message,
         }
+        applog.info("activity", f"{act_type} {agent_name}: {message}")
         with self.lock:
             self.activities.insert(0, entry)
             if len(self.activities) > self.max_activities:
@@ -3815,6 +3828,12 @@ class MissionControlState:
             agent = self.agents.get(agent_id)
             if not agent:
                 return None
+            if sender == "system" and MODEL_ERROR_RE.search(msg["text"]):
+                msg["error"] = True
+                msg["explain"] = errorcodes.classify(msg["text"])
+                applog.error("model", f"{msg['explain']['code']} model={agent.get('model')} :: {msg['text']}")
+                msg["model"] = str(agent.get("model") or "")
+                msg["provider"] = str(agent.get("provider") or "")
             msgs = agent.setdefault("messages", [])
             msgs.append(msg)
             if len(msgs) > self.max_messages_per_agent:
@@ -4431,6 +4450,8 @@ class MissionControlState:
                 clipped = final_msg[:1500]
                 if not self._is_recent_duplicate_message(agent_id, "agent", clipped):
                     self.append_message(agent_id, "agent", clipped)
+            if final_msg.lower().startswith(("api error:", "claude usage limit reached", "you've hit your")):
+                self.append_message(agent_id, "system", f"Claude CLI error: {final_msg[:600]}")
             self.upsert_agent(agent_id, status="Waiting")
             self.add_activity("hook", f"Stop — {agent_name} waiting for next prompt", agent_id=agent_id, agent_name=agent_name)
             return {"ok": True, "event": event_name, "agent_id": agent_id}
@@ -5144,6 +5165,11 @@ class MissionControlState:
                     timed_out_final = True
                     break
 
+                applog.log(
+                    "INFO" if exit_code == 0 and not is_api_error else "WARN",
+                    "cli",
+                    f"{route_label} exit={exit_code} api_error={is_api_error} {error_summary or ''}\n{(err or '')[-2000:]}",
+                )
                 if exit_code == 0 and emitted_reply and not is_api_error:
                     succeeded = True
                     break
@@ -5557,6 +5583,11 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         if "/api/events" in (self.path or ""):
             return
+        status = str(args[1]) if len(args) > 1 else ""
+        polled = ("/api/state", "/api/pool", "/api/update/status", "/api/github/status", "/static/")
+        if not (status in ("200", "304") and any(p in (self.path or "") for p in polled)):
+            level = "WARN" if status[:1] in ("4", "5") else "INFO"
+            applog.log(level, "http", format % args)
         sys.stderr.write(f"[MC] {self.address_string()} - {format % args}\n")
 
     def _add_cors_headers(self) -> None:
@@ -5795,7 +5826,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                 "profileName": "Claude Mission Control",
                 "runtime": {
                     "name": "claude-mission-control",
-                    "version": "1.0.0",
+                    "version": UPDATER.current_version,
                     "vendor": "local",
                     "status": "ok",
                     "active_model": identity["model_id"] if identity else "claude-sonnet-4-5",
@@ -5889,6 +5920,14 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_json(STATE.refresh_worktrees())
             return
 
+        if path == "/api/github/status":
+            self._send_json(github_auth.status())
+            return
+
+        if path == "/api/update/status":
+            self._send_json(UPDATER.payload())
+            return
+
         if path == "/api/pool":
             self._send_json(STATE.refresh_pool())
             return
@@ -5948,6 +5987,60 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
         except (ValueError, json.JSONDecodeError) as exc:
             self._send_json({"ok": False, "error": f"Invalid JSON body: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if path.startswith(("/api/github/", "/api/log/")):
+            origin = self.headers.get("Origin")
+            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
+                return
+            if path == "/api/github/login":
+                self._send_json(github_auth.start())
+                return
+            if path == "/api/github/logout":
+                self._send_json(github_auth.logout())
+                return
+            if path == "/api/log/client":
+                applog.error("ui", str(body.get("message") or "")[:2000])
+                self._send_json({"ok": True})
+                return
+            if path == "/api/log/open":
+                applog.LOG_DIR.mkdir(parents=True, exist_ok=True)
+                if os.name == "nt":
+                    os.startfile(applog.LOG_DIR)  # type: ignore[attr-defined]
+                self._send_json({"ok": True})
+                return
+
+        if path.startswith("/api/update/"):
+            # Installing code must not be triggerable by a foreign web page.
+            origin = self.headers.get("Origin")
+            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
+                return
+            if path == "/api/update/check":
+                self._send_json(UPDATER.check())
+                return
+            if path == "/api/update/install":
+                self._send_json(UPDATER.install())
+                return
+            if path == "/api/update/settings":
+                UPDATER.save_settings({k: body.get(k) for k in ("auto_update", "interval_hours")})
+                self._send_json(UPDATER.payload())
+                return
+
+        if path in ("/api/report/preview", "/api/report/send"):
+            origin = self.headers.get("Origin")
+            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
+                return
+            report = _report_for_message(body)
+            if report is None:
+                self._send_json({"ok": False, "error": "A hibaüzenet már nem található."}, status=HTTPStatus.NOT_FOUND)
+                return
+            if path == "/api/report/preview":
+                self._send_json({"ok": True, "report": report, "configured": reporter.configured()})
+            else:
+                self._send_json(reporter.submit(report))
             return
 
         if path == "/api/hook":
@@ -6295,15 +6388,50 @@ class MissionHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            applog.exception("http")
+
 
 def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServer:
     """Create and return a configured MissionHTTPServer instance."""
     global _MC_SERVER_PORT
+    applog.install()
     load_dotenv()
+    applog.info("start", f"Mission Control v{UPDATER.current_version} on port {port} (python {sys.version.split()[0]})")
     _MC_SERVER_PORT = int(port)
     server = MissionHTTPServer((host, port), MissionRequestHandler)
     STATE.start_watchers()
+    UPDATER.start(busy_check=_agents_busy, server_shutdown=server.shutdown)
     return server
+
+
+def _report_for_message(body: dict[str, Any]) -> str | None:
+    """Build a report from a stored error message; clients only add a note."""
+    agent_id = str(body.get("agent_id") or "")
+    message_id = str(body.get("message_id") or "")
+    with STATE.lock:
+        agent = STATE.agents.get(agent_id) or {}
+        msg = next((m for m in agent.get("messages") or [] if m.get("id") == message_id and m.get("error")), None)
+        if msg is None:
+            return None
+        return reporter.build_report(
+            str(msg.get("text") or ""),
+            str(msg.get("model") or ""),
+            str(msg.get("provider") or ""),
+            UPDATER.current_version,
+            str(body.get("note") or ""),
+        )
+
+
+def _agents_busy() -> bool:
+    """True while restarting would interrupt work or an OAuth login."""
+    snap = STATE.snapshot()
+    if any(str(p.get("status", "")).lower() == "pending" for p in snap.get("permissions") or []):
+        return True
+    if any(str(a.get("status", "")).lower() in ("running", "working", "blocked") for a in snap.get("agents") or []):
+        return True
+    return OAUTH_MANAGER.status().get("status") in ("starting", "running", "pending", "waiting")
 
 
 def main() -> None:
@@ -6321,6 +6449,8 @@ def main() -> None:
         STATE.stop_watchers()
         stop_claw3d_process()
         server.server_close()
+    if UPDATER.exit_code:
+        sys.exit(UPDATER.exit_code)
 
 
 if __name__ == "__main__":

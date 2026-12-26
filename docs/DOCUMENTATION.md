@@ -428,3 +428,40 @@ A `tests/test_mission_control.py` **14 tesztből** áll (~78 mp):
 - API kulcsok, OAuth tokenek, CCR `local-gateway` kulcs és személyes adatok (pl. e-mail címek) **soha** ne kerüljenek git commitba, dokumentációba vagy képernyőkép-megosztásba.
 - A `.gitignore` kizárja: `.env`, `.env.*` (kivéve `.env.example`), `.auth/`, `bin/`, `data/`, `logs/`, `vendor/`, `build/`, `dist/`, `ClaudeMissionControl.exe`.
 - A UI minden külső/dinamikus szöveget `textContent` segítségével jelenít meg (XSS védelem).
+
+## Automatikus frissítés
+
+- **Verzió:** a `VERSION` fájl; a fejlécben jelvényként látszik (asztali és web). Kattintásra a *Beállítások → Frissítés* fül nyílik.
+- **Mikor keres:** minden induláskor, majd 1/3/6/12/24 óránként (alap: 6). Kézzel: *Frissítés keresése*.
+- **Auto-telepítés** (alapból be, kikapcsolható): letölt, telepít, újraindít. Kikapcsolva csak jelez, a *Telepítés és újraindítás* gombbal telepíthető. Futás közben, ha agent dolgozik vagy engedélykérés vár, a telepítés 10 percenként halasztódik (induláskor nem).
+- **Git klón:** `git fetch` + fast-forward; helyi módosításnál vagy más ágon nem nyúl semmihez.
+- **Git nélkül:** GitHub ZIP letöltés, ellenőrzés, mentés, csere, hiba esetén visszaállítás. Nem írja felül: `.env`, `.auth/`, `data/`, `bin/`, `vendor/`, `*.exe`, meglévő `configs/cliproxy-config.yaml`. Törölt fájlokat nem távolít el.
+- **Privát repó:** Git nélkül csak `GITHUB_UPDATE_TOKEN` (`.env`, csak olvasási jogú token) mellett működik; git klónnál a git saját hitelesítése kell.
+- **EXE:** ha a `desktop_app.py` vagy az ikon változik, újraindításkor megpróbálja újraépíteni (Python + PyInstaller kell); ezek nélkül a régi EXE indul újra.
+- **Kiadás:** emeld a `VERSION` számot, commit, push a `main` ágra.
+- **API:** `GET /api/update/status`, `POST /api/update/check|install|settings` (idegen `Origin` → 403). `MISSION_CONTROL_NO_UPDATE=1` letiltja a háttérfigyelést.
+
+## GitHub bejelentkezés, hibakódok, napló
+
+### Kötelező bejelentkezés beállítása (fejlesztőnek, egyszer)
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App; pipáld be az **Enable Device Flow** opciót.
+2. A nyilvános **Client ID**-t írd a `configs/github.json` `client_id` mezőjébe (client secret nem kell), emeld a `VERSION`-t és pushold.
+
+Üres `client_id` mellett a bejelentkezés nincs megkövetelve. A kapu a felületen érvényesül, a helyi API-t nem zárja le. A token a `.auth/github.json` fájlba kerül, Windows alatt DPAPI titkosítással. A token a frissítés letöltéséhez és a hibajelentés GitHub Issue-ként való beküldéséhez használódik.
+
+- **Nyilvános repó:** a `public_repo` scope elég; a jelentések (Issues) mindenki számára láthatók.
+- **Privát repó:** `scope: "repo"` kell, és minden felhasználót collaboratorként fel kell venni.
+
+### Hibakódok
+Az `errorcodes.py` a modellhibákhoz kódot és magyar magyarázatot rendel (MC-LIMIT, HTTP 401/402/403/404/429/500/502/503/529, MC-CONTEXT, MC-TIMEOUT, MC-NETWORK, MC-CLI, HTTP 400, MC-UNKNOWN). Új kódot a `_RULES` listába kell felvenni.
+
+### Napló
+`logs/mission-control.log` (3 MB-onként forgatva): tevékenységek, HTTP kérések, modell- és CLI-hibák, frissítés, bejelentkezés, felületi (JS) hibák, kezeletlen kivételek. A sidecar folyamatok: `logs/cliproxy.log`, `logs/claw3d.log`, `logs/claw3d-bridge.log` (ezek nincsenek kitakarva, és csak az EXE újraépítése után készülnek). A fő napló a felismert kulcsokat, e-mail címeket és felhasználóneveket kitakarja, de tartalmazhat prompt-részleteket. Megnyitás: Beállítások → Frissítés & GitHub → Naplómappa megnyitása.
+
+## Hibajelentés
+
+- A modellhibát jelző rendszerüzenet alatt **Hiba jelentése** gomb van; küldés előtt megmutatja a jelentés tartalmát (verzió, Windows, modell, szolgáltató, hibaszöveg, megjegyzés).
+- A felismert kulcsok, e-mail címek és Windows felhasználónevek kitakarva. A mintaalapú szűrés nem tökéletes.
+- **Fogadás:** Discord webhook a `configs/report.json` `discord_webhook_url` mezőjében (vagy `MISSION_CONTROL_REPORT_WEBHOOK`). A fájlban lévő cím a frissítéssel jut el a felhasználókhoz; aki látja, írhat a csatornába, visszaélésnél töröld és cseréld.
+- Webhook nélkül vagy sikertelen küldésnél a jelentés a `data/reports/` mappába kerül, és kimásolható.
+- Csak a Mission Controlból indított promptok hibáira vonatkozik.

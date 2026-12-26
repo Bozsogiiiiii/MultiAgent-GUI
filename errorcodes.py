@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Turn raw model/provider errors into a code and a plain Hungarian explanation."""
+
+from __future__ import annotations
+
+import re
+
+# (code, pattern, title, explanation). First match wins, so specific rules come first.
+_RULES: tuple[tuple[str, str, str, str], ...] = (
+    ("MC-LIMIT", r"usage limit|hit your (?:\w+ )?limit|(?:5.?hour|weekly|daily|monthly) limit|limit reached|insufficient_quota|quota (?:exceeded|exhausted)|exceeded your (?:current )?quota|RESOURCE_EXHAUSTED",
+     "Elfogyott a kereted", "Ennél a fióknál vagy szolgáltatónál elérted a használati limitet. Várd meg a keret megújulását, vagy válts másik fiókra/modellre (Beállítások → Routing)."),
+    ("HTTP 402", r"\b402\b|payment required|insufficient (?:credit|balance|funds)|credit balance is too low",
+     "Nincs elég egyenleg", "A szolgáltatónál elfogyott a kredit. Töltsd fel az egyenleget, vagy válassz másik modellt."),
+    ("HTTP 429", r"\b429\b|rate.?limit|too many requests",
+     "Túl sok kérés", "Rövid idő alatt túl sok kérés ment ki. Várj egy-két percet, majd próbáld újra."),
+    ("HTTP 401", r"\b401\b|unauthorized|authentication_error|invalid (?:x-)?api.?key|token (?:has )?expired|please run /login",
+     "Sikertelen azonosítás", "Az API kulcs hibás vagy lejárt a bejelentkezés. Ellenőrizd a kulcsot, vagy jelentkezz be újra (Beállítások → Accounts / API)."),
+    ("HTTP 403", r"\b403\b|forbidden|permission_error",
+     "Nincs jogosultság", "A fiókodnak nincs hozzáférése ehhez a modellhez vagy szolgáltatáshoz."),
+    ("MC-CONTEXT", r"\b413\b|context.?length|prompt is too long|request_too_large|maximum context|too many tokens",
+     "Túl hosszú a beszélgetés", "A kérés nem fér bele a modell kontextusába. Indíts új beszélgetést, küldj rövidebb szöveget, vagy válassz nagyobb kontextusú modellt."),
+    ("HTTP 404", r"\b404\b|not_found_error|model.{0,40}(?:not found|does not exist|not supported)",
+     "A modell nem található", "A kiválasztott modell nem létezik vagy már nem elérhető ennél a szolgáltatónál. Válassz másikat."),
+    ("HTTP 529", r"\b529\b|overloaded",
+     "Túlterhelt szolgáltató", "A szolgáltató szerverei most leterheltek. Próbáld újra pár perc múlva."),
+    ("HTTP 500", r"\b500\b|internal server error|api_error",
+     "Szolgáltatói hiba", "A szolgáltatónál belső hiba történt. Ez nem a te géped hibája; próbáld újra."),
+    ("HTTP 502/503", r"\b50[23]\b|bad gateway|service unavailable",
+     "A szolgáltatás nem elérhető", "A szolgáltató vagy a router átmenetileg nem válaszol. Próbáld újra később."),
+    ("MC-TIMEOUT", r"\b504\b|timed? ?out|ETIMEDOUT",
+     "Időtúllépés", "A modell nem válaszolt időben. Próbáld újra, vagy válassz gyorsabb modellt."),
+    ("MC-NETWORK", r"ECONNREFUSED|ECONNRESET|ENOTFOUND|connection (?:error|refused|reset)|fetch failed|unable to connect|getaddrinfo",
+     "Nincs kapcsolat", "Nem sikerült elérni a szolgáltatót vagy a helyi routert (CCR). Ellenőrizd az internetet, és indítsd újra az appot."),
+    ("MC-CLI", r"Failed to launch Claude CLI|CLI not found",
+     "A Claude CLI nem indul", "A Claude Code parancssori program hiányzik vagy nem indítható. Telepítsd újra."),
+    ("HTTP 400", r"\b400\b|invalid_request_error|bad request",
+     "Hibás kérés", "A szolgáltató nem fogadta el a kérést — gyakran nem támogatott funkció ennél a modellnél. Próbálj másik modellt."),
+)
+
+_COMPILED = tuple((code, re.compile(rx, re.IGNORECASE), title, text) for code, rx, title, text in _RULES)
+
+
+def classify(message: str) -> dict[str, str]:
+    for code, pattern, title, text in _COMPILED:
+        if pattern.search(message or ""):
+            return {"code": code, "title": title, "text": text}
+    return {
+        "code": "MC-UNKNOWN",
+        "title": "Ismeretlen hiba",
+        "text": "Ezt a hibát még nem ismerjük. A „Hiba jelentése” gombbal küldd el a fejlesztőnek.",
+    }

@@ -260,7 +260,11 @@ try {
     }
 
     $env:PORT = "$Port"
-    & python (Join-Path $RepoRoot "server.py")
+    # Exit code 42 = the auto-updater installed a new version and wants a restart.
+    $env:MISSION_CONTROL_LAUNCHER = "start.ps1"
+    do {
+        & python (Join-Path $RepoRoot "server.py")
+    } while ($LASTEXITCODE -eq 42)
 } finally {
     if ($ccrStartedByUs -and $ccrCmdExe) {
         Write-Host "Stopping claude-code-router..." -ForegroundColor DarkGray

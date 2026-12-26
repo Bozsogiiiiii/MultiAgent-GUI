@@ -452,7 +452,25 @@ class DesktopServiceManager:
         }
         self._log_lines: list[str] = []
 
+    def _log_stream(self, name: str) -> Any:
+        """File that receives a sidecar's console output (fresh each start)."""
+        try:
+            log_dir = self.repo_root / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            target = log_dir / f"{name}.log"
+            if target.is_file():
+                os.replace(target, log_dir / f"{name}.previous.log")
+            return target.open("ab")
+        except OSError:
+            return subprocess.DEVNULL
+
     def _log(self, msg: str) -> None:
+        try:
+            import applog
+
+            applog.info("desktop", msg)
+        except Exception:
+            pass
         line = f"[desktop] {msg}"
         self._log_lines.append(line)
         try:
@@ -514,8 +532,8 @@ class DesktopServiceManager:
                 [str(proxy_exe), "-config", str(proxy_cfg)],
                 cwd=str(self.repo_root),
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=self._log_stream("cliproxy"),
+                stderr=subprocess.STDOUT,
                 creationflags=NO_WINDOW,
             )
             with self._lock:
@@ -600,8 +618,8 @@ class DesktopServiceManager:
                 cwd=str(self.repo_root),
                 env=env,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=self._log_stream("claw3d-bridge"),
+                stderr=subprocess.STDOUT,
                 creationflags=NO_WINDOW,
             )
             with self._lock:
@@ -648,8 +666,8 @@ class DesktopServiceManager:
                 cwd=str(claw3d_dir),
                 env=env,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=self._log_stream("claw3d"),
+                stderr=subprocess.STDOUT,
                 creationflags=NO_WINDOW,
             )
             with self._lock:

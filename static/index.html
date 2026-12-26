@@ -24,7 +24,7 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-title">Claude Mission Control</span>
+          <span class="brand-title">Claude Mission Control <button type="button" class="version-badge" id="app-version" title="Verzió és frissítés">v…</button></span>
           <span class="brand-subtitle">Multi-Agent Orchestrator</span>
         </div>
       </div>
@@ -553,6 +553,9 @@
         <button type="button" class="settings-tab" data-settings-tab="routing" role="tab" aria-selected="false">
           <span>Routing &amp; Modellek</span>
         </button>
+        <button type="button" class="settings-tab" data-settings-tab="updates" role="tab" aria-selected="false">
+          <span>Frissítés &amp; GitHub</span>
+        </button>
       </div>
 
       <div class="settings-body">
@@ -679,6 +682,44 @@
             </div>
           </div>
           <div class="accounts-list" id="settings-agents-routing-list"></div>
+        </div>
+
+        <!-- Pane 4: Auto-update -->
+        <div class="settings-pane hidden" id="settings-pane-updates">
+          <div class="routing-form-card">
+            <div class="settings-section-head">
+              <div>
+                <div class="settings-section-title">Telepített verzió: <span id="update-current">…</span></div>
+                <div class="settings-section-sub" id="update-message" role="status" aria-live="polite"></div>
+                <div class="settings-section-sub" id="update-meta"></div>
+              </div>
+              <div class="update-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-update-check">Frissítés keresése</button>
+                <button type="button" class="btn btn-primary btn-sm hidden" id="btn-update-install">Telepítés és újraindítás</button>
+              </div>
+            </div>
+            <label class="update-toggle">
+              <input type="checkbox" id="update-auto">
+              <span>Új verzió automatikus letöltése, telepítése és újraindítás</span>
+            </label>
+            <div class="form-field">
+              <label for="update-interval">Keresés gyakorisága (induláskor mindig keres)</label>
+              <select id="update-interval"></select>
+            </div>
+          </div>
+          <div class="routing-form-card">
+            <div class="settings-section-head">
+              <div>
+                <div class="settings-section-title">GitHub fiók és napló</div>
+                <div class="settings-section-sub" id="github-account">…</div>
+                <div class="settings-section-sub">A hibákhoz a napló a <code>logs/</code> mappában van.</div>
+              </div>
+              <div class="update-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-open-logs">Naplómappa megnyitása</button>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-github-logout">Kijelentkezés</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

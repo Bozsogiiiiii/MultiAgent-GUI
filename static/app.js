@@ -392,6 +392,7 @@
   }
 
   function showToast(message, type = 'info', duration = 3600) {
+    if (type === 'error') logClientError(String(message));
     const el = document.createElement('div');
     el.className = `toast ${type}`;
     el.textContent = String(message || '');
@@ -1669,6 +1670,12 @@
       bubble.className = 'msg-bubble';
       bubble.textContent = typeof msg.text === 'string' ? msg.text : JSON.stringify(msg.text || '');
       item.appendChild(bubble);
+      if (msg.explain) {
+        const box = makeEl('div', 'error-explain');
+        box.append(makeEl('strong', '', `${msg.explain.code} — ${msg.explain.title}`), makeEl('span', '', msg.explain.text));
+        item.appendChild(box);
+      }
+      if (msg.error && msg.id) item.appendChild(buildReportButton(agent.id, msg.id));
 
       frag.appendChild(item);
     }
@@ -2434,7 +2441,7 @@
   }
 
   function switchSettingsTab(tab) {
-    const target = tab === 'apikeys' ? 'apikeys' : (tab === 'routing' ? 'routing' : 'oauth');
+    const target = ['apikeys', 'routing', 'updates'].includes(tab) ? tab : 'oauth';
     settingsState.activeTab = target;
     for (const btn of els.settingsTabs) {
       const active = btn.dataset.settingsTab === target;
@@ -2444,6 +2451,8 @@
     if (els.settingsPaneOAuth) els.settingsPaneOAuth.classList.toggle('hidden', target !== 'oauth');
     if (els.settingsPaneApiKeys) els.settingsPaneApiKeys.classList.toggle('hidden', target !== 'apikeys');
     if (els.settingsPaneRouting) els.settingsPaneRouting.classList.toggle('hidden', target !== 'routing');
+    const updatesPane = document.getElementById('settings-pane-updates');
+    if (updatesPane) updatesPane.classList.toggle('hidden', target !== 'updates');
     if (target === 'routing') {
       loadModelsCatalog().then(() => renderRoutingTab());
     }
@@ -3768,11 +3777,268 @@
     }
   }
 
+  /* -------------------- Error reports -------------------- */
+
+  const reportedMessages = new Set();
+
+  function makeEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  function buildReportButton(agentId, messageId) {
+    const done = reportedMessages.has(messageId);
+    const btn = makeEl('button', 'btn btn-secondary btn-xs report-btn', done ? 'Jelentve ✓' : 'Hiba jelentése');
+    btn.type = 'button';
+    btn.disabled = done;
+    btn.addEventListener('click', () => openReportDialog(agentId, messageId));
+    return btn;
+  }
+
+  async function openReportDialog(agentId, messageId) {
+    const ids = { agent_id: agentId, message_id: messageId };
+    const post = (path, body) => apiFetch(path, { method: 'POST', body: JSON.stringify(body) });
+    let preview;
+    try {
+      preview = await post('/api/report/preview', ids);
+    } catch (err) {
+      showToast(`Nem sikerült összeállítani a jelentést: ${err.message}`, 'error');
+      return;
+    }
+
+    const backdrop = makeEl('div', 'modal-backdrop');
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    const card = makeEl('div', 'modal-card report-card');
+    const text = makeEl('pre', 'report-preview', preview.report);
+    const note = makeEl('textarea', 'report-note');
+    note.placeholder = 'Mit csináltál, amikor a hiba jött? (nem kötelező)';
+    note.maxLength = 500;
+    const status = makeEl('div', 'settings-section-sub', preview.configured
+      ? 'A fenti adatok és a megjegyzésed kerülnek a fejlesztőhöz (GitHub bejelentkezéssel a projekt Issues oldalára, a te neveddel; nyilvános repónál mindenki látja). A felismert kulcsokat és e-mail címeket kitakartuk.'
+      : 'Nincs beállítva fogadó cím: a jelentés helyben mentődik, és kimásolhatod.');
+    const send = makeEl('button', 'btn btn-primary btn-sm', 'Elküldés');
+    const copy = makeEl('button', 'btn btn-secondary btn-sm', 'Másolás');
+    const close = makeEl('button', 'btn btn-ghost btn-sm', 'Bezárás');
+    for (const b of [send, copy, close]) b.type = 'button';
+    const actions = makeEl('div', 'update-actions');
+    actions.append(send, copy, close);
+    card.append(makeEl('h2', '', 'Hiba jelentése'), text, note, status, actions);
+    backdrop.appendChild(card);
+
+    close.addEventListener('click', () => backdrop.remove());
+    copy.addEventListener('click', () => {
+      const extra = note.value.trim() ? `\n\nMegjegyzés:\n${note.value.trim()}` : '';
+      copyText(preview.report + extra, 'Jelentés vágólapra másolva.');
+    });
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      try {
+        const res = await post('/api/report/send', { ...ids, note: note.value });
+        if (!res.ok) throw new Error(res.error);
+        status.textContent = res.message;
+        if (res.delivered) {
+          reportedMessages.add(messageId);
+          renderChatMessages();
+          showToast(res.message, 'success');
+          backdrop.remove();
+        }
+      } catch (err) {
+        status.textContent = `Hiba: ${err.message}`;
+        send.disabled = false;
+      }
+    });
+    document.body.appendChild(backdrop);
+    note.focus();
+  }
+
+  /* -------------------- GitHub sign-in & client logging -------------------- */
+
+  let githubTimer = 0;
+  let loggedClientErrors = 0;
+
+  function logClientError(message) {
+    if (loggedClientErrors >= 50) return; // never flood the log from a render loop
+    loggedClientErrors += 1;
+    fetch('/api/log/client', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    }).catch(() => {});
+  }
+
+  window.addEventListener('error', (e) => logClientError(`${e.message} @ ${e.filename}:${e.lineno}`));
+  window.addEventListener('unhandledrejection', (e) => logClientError(`Unhandled: ${e.reason && (e.reason.stack || e.reason)}`));
+
+  function renderGithub(data) {
+    let gate = byId('github-gate');
+    const locked = data.required && !data.logged_in;
+    byId('github-account').textContent = data.logged_in
+      ? `Bejelentkezve: ${data.login}`
+      : (data.required ? 'Nincs bejelentkezve.' : 'A bejelentkezést a fejlesztő még nem állította be.');
+    byId('btn-github-logout').classList.toggle('hidden', !data.logged_in);
+    if (!locked) {
+      if (gate) gate.remove();
+      return;
+    }
+    if (!gate) {
+      gate = makeEl('div', 'modal-backdrop github-gate');
+      gate.id = 'github-gate';
+      gate.setAttribute('role', 'dialog');
+      gate.setAttribute('aria-modal', 'true');
+      const card = makeEl('div', 'modal-card report-card');
+      const code = makeEl('code', 'github-code');
+      const link = makeEl('a', 'oauth-auth-link', 'GitHub oldal megnyitása');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const button = makeEl('button', 'btn btn-primary', 'Bejelentkezés GitHubbal');
+      button.type = 'button';
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          renderGithub(await apiFetch('/api/github/login', { method: 'POST', body: '{}' }));
+        } catch (err) {
+          showToast(`Bejelentkezési hiba: ${err.message}`, 'error');
+          button.disabled = false;
+        }
+      });
+      card.append(
+        makeEl('h2', '', 'Jelentkezz be GitHubbal'),
+        makeEl('p', '', 'A bejelentkezés kötelező: a frissítések letöltéséhez és a hibák jelentéséhez kell. A jelentett hibák a te GitHub neveddel jutnak el a fejlesztőhöz.'),
+        button, code, link, makeEl('div', 'settings-section-sub'),
+      );
+      gate.appendChild(card);
+      document.body.appendChild(gate);
+    }
+    const card = gate.firstChild;
+    const waiting = data.state === 'waiting';
+    card.querySelector('button').disabled = waiting;
+    const code = card.querySelector('code');
+    code.textContent = data.user_code || '';
+    code.classList.toggle('hidden', !waiting);
+    const link = card.querySelector('a');
+    link.href = data.verify_url;
+    link.classList.toggle('hidden', !waiting);
+    card.lastChild.textContent = data.message || '';
+  }
+
+  async function loadGithubStatus() {
+    window.clearTimeout(githubTimer);
+    let delay = 3000;
+    try {
+      const data = await apiFetch('/api/github/status');
+      renderGithub(data);
+      if (data.logged_in || !data.required) delay = 30000;
+    } catch {
+      // server restarting
+    }
+    githubTimer = window.setTimeout(loadGithubStatus, delay);
+  }
+
+  function initGithub() {
+    byId('btn-github-logout').addEventListener('click', async () => {
+      await apiFetch('/api/github/logout', { method: 'POST', body: '{}' });
+      closeSettingsModal();
+      loadGithubStatus();
+    });
+    byId('btn-open-logs').addEventListener('click', () => apiFetch('/api/log/open', { method: 'POST', body: '{}' }));
+    loadGithubStatus();
+  }
+
+  /* -------------------- Auto-update -------------------- */
+
+  const updateUi = { loadedVersion: '', timer: 0, notified: '' };
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function renderUpdate(data) {
+    if (!updateUi.loadedVersion) updateUi.loadedVersion = data.current_version;
+    // The backend restarted on a new version: reload to pick up the new UI files.
+    if (data.current_version !== updateUi.loadedVersion) {
+      window.location.reload();
+      return;
+    }
+    const badge = byId('app-version');
+    badge.textContent = `v${data.current_version}`;
+    badge.classList.toggle('has-update', Boolean(data.update_available));
+    byId('update-current').textContent = `v${data.current_version}`;
+    byId('update-message').textContent = data.message || 'Még nem történt keresés.';
+    const checked = data.last_checked ? new Date(data.last_checked).toLocaleString('hu-HU') : '—';
+    byId('update-meta').textContent = `Utolsó keresés: ${checked} · Forrás: ${data.repo} (${data.mode})`;
+    byId('update-auto').checked = Boolean(data.auto_update);
+    const select = byId('update-interval');
+    if (!select.options.length) {
+      for (const hours of data.interval_choices) {
+        const opt = document.createElement('option');
+        opt.value = String(hours);
+        opt.textContent = `${hours} óránként`;
+        select.appendChild(opt);
+      }
+    }
+    select.value = String(data.interval_hours);
+    const busy = ['checking', 'installing', 'restarting'].includes(data.state);
+    byId('btn-update-check').disabled = busy;
+    const install = byId('btn-update-install');
+    install.disabled = busy;
+    install.classList.toggle('hidden', !data.update_available);
+    if (data.update_available && updateUi.notified !== data.latest_version) {
+      updateUi.notified = data.latest_version;
+      showToast(`Új verzió érhető el: v${data.latest_version}`, 'info');
+    }
+    window.clearTimeout(updateUi.timer);
+    updateUi.timer = window.setTimeout(loadUpdateStatus, busy ? 2000 : 30000);
+  }
+
+  async function loadUpdateStatus() {
+    try {
+      renderUpdate(await apiFetch('/api/update/status'));
+    } catch {
+      // Server is restarting; try again shortly.
+      window.clearTimeout(updateUi.timer);
+      updateUi.timer = window.setTimeout(loadUpdateStatus, 3000);
+    }
+  }
+
+  async function updateAction(path, body = {}) {
+    try {
+      renderUpdate(await apiFetch(path, { method: 'POST', body: JSON.stringify(body) }));
+    } catch (err) {
+      showToast(`Frissítési hiba: ${err.message}`, 'warning');
+    }
+  }
+
+  function initUpdates() {
+    byId('app-version').addEventListener('click', () => openSettingsModal('updates'));
+    byId('btn-update-check').addEventListener('click', () => {
+      byId('btn-update-check').disabled = true;
+      byId('update-message').textContent = 'Frissítés keresése…';
+      updateAction('/api/update/check');
+    });
+    byId('btn-update-install').addEventListener('click', () => {
+      byId('btn-update-install').disabled = true;
+      byId('update-message').textContent = 'Letöltés és telepítés…';
+      updateAction('/api/update/install');
+    });
+    byId('update-auto').addEventListener('change', (e) => {
+      updateAction('/api/update/settings', { auto_update: e.target.checked });
+    });
+    byId('update-interval').addEventListener('change', (e) => {
+      updateAction('/api/update/settings', { interval_hours: Number(e.target.value) });
+    });
+    loadUpdateStatus();
+  }
+
   /* -------------------- Bootstrap -------------------- */
 
   async function init() {
     renderTeamPresetMenu();
     bindEvents();
+    initUpdates();
+    initGithub();
     mountOffice2DIfReady();
     setVisualMode(state.visualMode, { persist: false, syncLocalStorage: false });
     renderAll();

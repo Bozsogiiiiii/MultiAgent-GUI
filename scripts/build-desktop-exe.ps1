@@ -30,6 +30,7 @@ Write-Host "[build] Building ClaudeMissionControl.exe via PyInstaller..." -Foreg
     --specpath "build\pyinstaller" `
     --collect-all webview `
     --hidden-import sqlite3 `
+    --hidden-import zipfile `
     --hidden-import http.server `
     --hidden-import mimetypes `
     --hidden-import queue `
