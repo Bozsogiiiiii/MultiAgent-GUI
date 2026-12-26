@@ -5,14 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Agentorium</title>
   <meta name="description" content="Unified Multi-Agent Orchestrator &amp; Agentorium Dashboard for Claude Code" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header & Clean 2-Tab Switcher -->
     <header class="topbar">
       <div class="topbar-brand">
         <div class="brand-logo" aria-hidden="true">
@@ -24,24 +20,27 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-title">Agentorium <button type="button" class="version-badge" id="app-version" title="Verzió és frissítés">v…</button></span>
-          <span class="brand-subtitle">Multi-Agent Orchestrator</span>
+          <span class="brand-title-row">
+            <span class="brand-title">Agentorium</span>
+            <button type="button" class="version-badge" id="app-version" title="Version and updates" data-i18n-title="top.versionTitle">v…</button>
+          </span>
+          <span class="brand-subtitle" data-i18n="top.subtitle">Multi-agent orchestrator</span>
         </div>
       </div>
 
-      <nav class="tab-switcher" role="tablist" aria-label="Primary Views">
-        <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-mission" data-tab="mission" id="tab-mission" type="button" title="Dashboard (Ctrl+1)">
+      <nav class="tab-switcher" role="tablist" aria-label="Primary views" data-i18n-aria-label="top.primaryViews">
+        <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-mission" data-tab="mission" id="tab-mission" type="button" title="Dashboard (Ctrl+1)" data-i18n-title="top.dashboardTitle">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
             <rect x="14" y="3" width="7" height="7" rx="1.5" />
             <rect x="8.5" y="14" width="7" height="7" rx="1.5" />
             <path d="M6.5 10v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2M12 13v1" />
           </svg>
-          <span>Dashboard</span>
-          <span class="tab-alert-badge hidden" id="tab-mission-alert" title="Pending permission requests">0</span>
+          <span data-i18n="top.dashboard">Dashboard</span>
+          <span class="tab-alert-badge hidden" id="tab-mission-alert" title="Pending permission requests" data-i18n-title="top.pendingRequests">0</span>
         </button>
 
-        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="view-designer" data-tab="designer" id="tab-designer" type="button" title="Agent Designer (Ctrl+2)">
+        <button class="tab-btn" role="tab" aria-selected="false" aria-controls="view-designer" data-tab="designer" id="tab-designer" type="button" title="Agent Designer (Ctrl+2)" data-i18n-title="top.designerTitle">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="6" cy="6" r="2.5" />
             <circle cx="18" cy="6" r="2.5" />
@@ -53,42 +52,41 @@
       </nav>
 
       <div class="topbar-status">
-        <button type="button" class="btn btn-secondary btn-sm btn-settings" id="btn-open-settings" title="Szolgáltatók, API kulcsok és OAuth fiókok">
+        <select class="btn btn-secondary btn-sm lang-select" id="lang-select" aria-label="Language" data-i18n-aria-label="lang.label" title="Language" data-i18n-title="lang.label"></select>
+        <button type="button" class="btn btn-secondary btn-sm btn-settings" id="btn-open-settings" title="Providers, API keys and OAuth accounts" data-i18n-title="top.settingsTitle">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
-          <span>Beállítások</span>
+          <span data-i18n="top.settings">Settings</span>
         </button>
-        <div class="sse-pill reconnecting" id="sse-indicator" role="status" aria-live="polite" title="Event stream status">
+        <div class="sse-pill reconnecting" id="sse-indicator" role="status" aria-live="polite" title="Event stream status" data-i18n-title="sse.title">
           <span class="status-dot"></span>
           <span id="sse-label">Connecting</span>
         </div>
       </div>
     </header>
 
-    <!-- Tab 1: Unified Agentorium (Normal Mode | Office 3D | Office 2D) -->
     <section class="tab-view active" id="view-mission" role="tabpanel" aria-labelledby="tab-mission">
-      <!-- Top Status Row (shared in ALL 3 visual modes) -->
       <div class="status-bar">
         <div class="status-row-primary">
           <form class="project-form" id="project-form" autocomplete="off">
-            <label class="sr-only" for="project-path-input">Project Directory</label>
+            <label class="sr-only" for="project-path-input" data-i18n="project.label">Project directory</label>
             <div class="project-input-wrap">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
               </svg>
               <input id="project-path-input" type="text" placeholder="C:\path\to\project" spellcheck="false" />
             </div>
-            <button type="submit" class="btn btn-secondary btn-sm" id="btn-set-project">Set Project</button>
+            <button type="submit" class="btn btn-secondary btn-sm" id="btn-set-project" data-i18n="project.set">Set project</button>
           </form>
 
           <div class="status-badges">
-            <div class="metric-pill" id="agents-counter" title="Active / Total Agents">
+            <div class="metric-pill" id="agents-counter" title="Active / total agents" data-i18n-title="counter.title">
               <span class="metric-dot running"></span>
               <span id="agents-counter-text">0 Running / 0 Total</span>
             </div>
-            <div class="metric-pill metric-blocked hidden" id="blocked-counter" title="Blocked on PermissionRequest">
+            <div class="metric-pill metric-blocked hidden" id="blocked-counter" title="Blocked on a permission request" data-i18n-title="counter.blockedTitle">
               <span class="metric-dot blocked"></span>
               <span id="blocked-counter-text">0 Blocked</span>
             </div>
@@ -99,31 +97,30 @@
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
                 <path d="M7 5v14l11-7z" />
               </svg>
-              <span>Demo Raj Indítása</span>
+              <span data-i18n="demo.start">Start demo swarm</span>
             </button>
             <button type="button" class="btn btn-danger btn-sm hidden" id="btn-demo-stop">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
-              <span>Stop Demo</span>
+              <span data-i18n="demo.stop">Stop demo</span>
             </button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-new-agent">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 5v14M5 12h14" />
               </svg>
-              <span>New Agent</span>
+              <span data-i18n="agents.new">New agent</span>
             </button>
-            <button type="button" class="btn btn-ghost btn-sm btn-clear-session" id="btn-clear-session" title="Clear agents, permissions, and activity feed">
+            <button type="button" class="btn btn-ghost btn-sm btn-clear-session" id="btn-clear-session" title="Clear agents, permissions and the activity feed" data-i18n-title="session.clearTitle">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
               </svg>
-              <span>Clear Session</span>
+              <span data-i18n="session.clear">Clear session</span>
             </button>
           </div>
         </div>
 
-        <!-- 12-Pill Auto-Refreshing Provider Pool Strip -->
-        <div class="pool-strip" aria-label="Provider Pool Status">
+        <div class="pool-strip" aria-label="Provider pool status" data-i18n-aria-label="pool.stripLabel">
           <div class="pool-label">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="4" width="18" height="6" rx="1.5" />
@@ -131,16 +128,16 @@
               <circle cx="7" cy="7" r="1" fill="currentColor" />
               <circle cx="7" cy="17" r="1" fill="currentColor" />
             </svg>
-            <span>Provider Pool</span>
+            <span data-i18n="pool.title">Provider pool</span>
           </div>
           <div class="pool-pills" id="pool-pills"></div>
-          <button type="button" class="icon-btn" id="btn-pool-settings" title="Szolgáltatók és fiókok beállítása" aria-label="Szolgáltatók és fiókok beállítása">
+          <button type="button" class="icon-btn" id="btn-pool-settings" title="Configure providers and accounts" data-i18n-title="pool.settings" aria-label="Configure providers and accounts" data-i18n-aria-label="pool.settings">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
           </button>
-          <button type="button" class="icon-btn" id="btn-refresh-pool" title="Refresh Provider Pool Status" aria-label="Refresh Provider Pool Status">
+          <button type="button" class="icon-btn" id="btn-refresh-pool" title="Refresh provider pool status" data-i18n-title="pool.refresh" aria-label="Refresh provider pool status" data-i18n-aria-label="pool.refresh">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
@@ -149,11 +146,8 @@
         </div>
       </div>
 
-      <!-- Main Split Content -->
       <main class="mission-grid">
-        <!-- Center Column: Permissions + Visual Mode Switcher + Tree / Office 3D / Office 2D -->
-        <section class="tree-stage" aria-label="Agent Workspace Stage">
-          <!-- Two-Way PermissionRequest Alert Strip (visible in ALL 3 visual modes) -->
+        <section class="tree-stage" aria-label="Agent workspace" data-i18n-aria-label="stage.label">
           <div class="permission-strip hidden" id="permission-strip" role="alert" aria-live="assertive">
             <div class="permission-strip-header">
               <div class="permission-strip-title">
@@ -163,18 +157,17 @@
                     <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                   </svg>
                 </span>
-                <span>Permission Approval Required</span>
+                <span data-i18n="perm.required">Permission approval required</span>
                 <span class="perm-count-badge" id="perm-count-badge">0</span>
               </div>
-              <span class="permission-strip-hint">Two-way hook bridge awaiting decision</span>
+              <span class="permission-strip-hint" data-i18n="perm.hint">An agent is waiting for your decision</span>
             </div>
             <div class="permission-cards" id="permission-cards"></div>
           </div>
 
-          <!-- Persistent Center Stage Header: 3-Way Visual Mode Switcher -->
           <div class="stage-mode-bar" id="stage-mode-bar">
-            <div class="visual-mode-switcher" role="group" aria-label="Dashboard Visual Mode">
-              <button type="button" class="visual-mode-btn active" id="btn-mode-normal" data-visual-mode="normal" aria-pressed="true" title="Normal Hierarchy Tree (Alt+1)">
+            <div class="visual-mode-switcher" role="group" aria-label="Dashboard view mode" data-i18n-aria-label="mode.group">
+              <button type="button" class="visual-mode-btn active" id="btn-mode-normal" data-visual-mode="normal" aria-pressed="true" title="Hierarchy tree (Alt+1)" data-i18n-title="mode.normalTitle">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="5" r="2.5" />
                   <circle cx="5" cy="19" r="2.5" />
@@ -182,46 +175,44 @@
                   <circle cx="19" cy="19" r="2.5" />
                   <path d="M12 7.5v4.5M5 16.5V14a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2.5M12 12v4.5" />
                 </svg>
-                <span>Normal Mode</span>
+                <span data-i18n="mode.normal">Normal</span>
               </button>
-              <button type="button" class="visual-mode-btn" id="btn-mode-office3d" data-visual-mode="office3d" aria-pressed="false" title="Claw3D 3D Office (Alt+2)">
+              <button type="button" class="visual-mode-btn" id="btn-mode-office3d" data-visual-mode="office3d" aria-pressed="false" title="Claw3D 3D Office (Alt+2)" data-i18n-title="mode.office3dTitle">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 2 3 7v10l9 5 9-5V7l-9-5z" />
                   <path d="m3 7 9 5 9-5M12 12v10" />
                 </svg>
-                <span>Office 3D</span>
+                <span data-i18n="mode.office3d">Office 3D</span>
               </button>
-              <button type="button" class="visual-mode-btn" id="btn-mode-office2d" data-visual-mode="office2d" aria-pressed="false" title="Isometric 2D Pixel Office (Alt+3)">
+              <button type="button" class="visual-mode-btn" id="btn-mode-office2d" data-visual-mode="office2d" aria-pressed="false" title="Isometric 2D pixel office (Alt+3)" data-i18n-title="mode.office2dTitle">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="3" width="7" height="7" rx="1" />
                   <rect x="14" y="3" width="7" height="7" rx="1" />
                   <rect x="3" y="14" width="7" height="7" rx="1" />
                   <rect x="14" y="14" width="7" height="7" rx="1" />
                 </svg>
-                <span>Office 2D</span>
+                <span data-i18n="mode.office2d">Office 2D</span>
               </button>
             </div>
             <div class="stage-mode-right">
-              <span class="stage-hint" id="stage-mode-hint">Click any card to inspect live chat · Send prompts inline</span>
+              <span class="stage-hint" id="stage-mode-hint">Click a card for live chat · Send prompts inline · Alt+1/2/3 switches mode</span>
               <div class="claw3d-stage-tools hidden" id="claw3d-stage-tools">
-                <span class="claw3d-status-pill offline" id="claw3d-status-pill" title="Claw3D 3D Office server status">
+                <span class="claw3d-status-pill offline" id="claw3d-status-pill" title="Claw3D server status" data-i18n-title="claw.statusTitle">
                   <span class="status-dot"></span>
                   <span id="claw3d-status-label">Claw3D :3000</span>
                 </span>
-                <button type="button" class="btn btn-secondary btn-xs" id="btn-claw3d-reload" title="Reload Claw3D 3D Office iframe">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-claw3d-reload" title="Reload the Claw3D office frame" data-i18n-title="claw.reloadTitle">
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                     <path d="M21 3v6h-6" />
                   </svg>
-                  <span>Reload 3D</span>
+                  <span data-i18n="claw.reload">Reload 3D</span>
                 </button>
               </div>
             </div>
           </div>
 
-          <!-- Center Viewports Stack -->
           <div class="stage-viewports" id="stage-viewports">
-            <!-- Mode 1: Normal Hierarchy Tree -->
             <div class="tree-viewport" id="tree-viewport">
               <div class="tree-canvas" id="tree-canvas">
                 <svg class="tree-connectors" id="tree-connectors" aria-hidden="true"></svg>
@@ -235,28 +226,28 @@
                     <path d="M12 8v8M8 12h8" />
                   </svg>
                 </div>
-                <h3>No active agents in this session</h3>
-                <p>Launch the interactive multi-agent demo swarm (with a live permission prompt) or spawn a custom agent card.</p>
+                <h3 data-i18n="tree.emptyTitle">No agents yet</h3>
+                <p data-i18n="tree.emptyText">Start the demo swarm (with a live permission prompt) or create your own agent.</p>
                 <div class="empty-actions">
                   <button type="button" class="btn btn-primary" id="btn-empty-demo">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
                       <path d="M7 5v14l11-7z" />
                     </svg>
-                    <span>Demo Raj Indítása</span>
+                    <span data-i18n="demo.start">Start demo swarm</span>
                   </button>
                   <button type="button" class="btn btn-secondary" id="btn-empty-new">
-                    <span>+ New Agent</span>
+                    <span data-i18n="agents.newPlus">+ New agent</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            <!-- Mode 2: Real Claw3D 3D Office -->
-            <div class="office-embed-viewport hidden" id="office3d-viewport" aria-label="Claw3D 3D Office">
+            <div class="office-embed-viewport hidden" id="office3d-viewport" aria-label="Claw3D 3D Office" data-i18n-aria-label="mode.office3d">
               <iframe
                 id="iframe-claw3d"
                 class="office3d-frame hidden"
                 title="Claw3D 3D Office"
+                data-i18n-title="mode.office3d"
                 allow="fullscreen; clipboard-read; clipboard-write; pointer-lock"
               ></iframe>
               <div class="claw3d-overlay" id="claw3d-overlay" role="status" aria-live="polite">
@@ -268,38 +259,36 @@
                     </svg>
                   </div>
                   <h3 class="claw3d-overlay-title" id="claw3d-overlay-title">Claw3D 3D Office</h3>
-                  <p class="claw3d-overlay-msg" id="claw3d-overlay-msg">Checking Claw3D server on http://127.0.0.1:3000...</p>
+                  <p class="claw3d-overlay-msg" id="claw3d-overlay-msg" data-i18n="claw.overlayInitial">Checking the Claw3D server…</p>
                   <div class="claw3d-overlay-detail hidden" id="claw3d-overlay-detail"></div>
                   <div class="claw3d-overlay-actions">
                     <button type="button" class="btn btn-primary btn-sm" id="btn-claw3d-start">
                       <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
                         <path d="M7 5v14l11-7z" />
                       </svg>
-                      <span>Start Claw3D 3D Office</span>
+                      <span data-i18n="claw.start">Start Claw3D 3D office</span>
                     </button>
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-claw3d-switch-2d">
-                      <span>Switch to Office 2D</span>
+                      <span data-i18n="claw.switch2d">Switch to Office 2D</span>
                     </button>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Mode 3: Isometric 2D Pixel Office -->
-            <div class="office-embed-viewport hidden" id="office2d-viewport" aria-label="Isometric 2D Pixel Office"></div>
+            <div class="office-embed-viewport hidden" id="office2d-viewport" aria-label="Office 2D" data-i18n-aria-label="mode.office2d"></div>
 
-            <!-- Docked Quick Prompt Bar (shown in Office 3D & Office 2D modes) -->
             <div class="office-quick-prompt-bar hidden" id="office-quick-prompt-bar">
               <form class="quick-prompt-form" id="quick-prompt-form" autocomplete="off">
-                <div class="quick-prompt-target" id="quick-prompt-agent" title="Currently selected agent">
+                <div class="quick-prompt-target" id="quick-prompt-agent" title="Currently selected agent" data-i18n-title="quick.selectedTitle">
                   <span class="qp-dot"></span>
-                  <span class="qp-name">No agent selected</span>
+                  <span class="qp-name" data-i18n="quick.noAgent">No agent selected</span>
                 </div>
-                <label class="sr-only" for="quick-prompt-input">Send quick prompt to selected agent</label>
+                <label class="sr-only" for="quick-prompt-input" data-i18n="quick.label">Send a quick prompt to the selected agent</label>
                 <input
-                  id="quick-prompt-input"
+                  id="quick-prompt-input" data-i18n-placeholder="quick.placeholder"
                   type="text"
-                  placeholder="Select an agent in the office to send a prompt..."
+                  placeholder="Select an agent in the office to send a prompt…"
                   disabled
                 />
                 <button type="submit" class="btn btn-primary btn-sm" id="quick-prompt-send" disabled>
@@ -307,39 +296,37 @@
                     <path d="M22 2 11 13" />
                     <path d="M22 2 15 22l-4-9-9-4 20-7z" />
                   </svg>
-                  <span>Send</span>
+                  <span data-i18n="common.send">Send</span>
                 </button>
               </form>
             </div>
           </div>
         </section>
 
-        <!-- Right Side Panel: Live Chat + Activity Feed / Git Worktrees (shared in ALL 3 visual modes) -->
-        <aside class="right-panel" aria-label="Agent Details and Telemetry">
-          <!-- Selected Agent Live Chat -->
-          <section class="panel-card chat-panel" aria-label="Selected Agent Live Chat">
+        <aside class="right-panel" aria-label="Agent details and telemetry" data-i18n-aria-label="panel.label">
+          <section class="panel-card chat-panel" aria-label="Chat with the selected agent" data-i18n-aria-label="chat.label">
             <div class="chat-header" id="chat-header">
               <div class="chat-header-main">
                 <div class="agent-avatar sm" id="chat-avatar">--</div>
                 <div class="chat-header-info">
                   <div class="chat-title-row">
-                    <span class="chat-agent-name" id="chat-agent-name">Select an agent</span>
-                    <span class="status-badge waiting hidden" id="chat-agent-status">Waiting</span>
+                    <span class="chat-agent-name" id="chat-agent-name" data-i18n="chat.selectAgent">Select an agent</span>
+                    <span class="status-badge waiting hidden" id="chat-agent-status" data-i18n="status.waiting">Waiting</span>
                   </div>
-                  <div class="chat-agent-meta" id="chat-agent-meta">Click an agent card or desk to inspect live messages</div>
+                  <div class="chat-agent-meta" id="chat-agent-meta" data-i18n="chat.selectHint">Click an agent card or desk to see live messages</div>
                 </div>
               </div>
               <div class="chat-header-tags" id="chat-header-tags"></div>
             </div>
 
             <div class="chat-messages" id="chat-messages" role="log" aria-live="polite">
-              <div class="chat-empty">Select an agent to view its live conversation and tool calls.</div>
+              <div class="chat-empty" data-i18n="chat.emptyNoAgent">Select an agent to view its conversation and tool calls.</div>
             </div>
 
             <form class="chat-composer" id="chat-composer" autocomplete="off">
-              <label class="sr-only" for="chat-input">Send prompt to selected agent</label>
-              <textarea id="chat-input" rows="1" placeholder="Send a prompt to the selected agent... (Enter to send)" disabled></textarea>
-              <button type="submit" class="btn btn-primary btn-send" id="chat-send-btn" disabled title="Send prompt">
+              <label class="sr-only" for="chat-input" data-i18n="chat.composerLabel">Send a prompt to the selected agent</label>
+              <textarea id="chat-input" data-i18n-placeholder="chat.composerPlaceholder" rows="1" placeholder="Send a prompt to the selected agent… (Enter to send)" disabled></textarea>
+              <button type="submit" class="btn btn-primary btn-send" id="chat-send-btn" disabled title="Send prompt" data-i18n-title="chat.sendPrompt" aria-label="Send prompt" data-i18n-aria-label="chat.sendPrompt">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M22 2 11 13" />
                   <path d="M22 2 15 22l-4-9-9-4 20-7z" />
@@ -348,23 +335,22 @@
             </form>
           </section>
 
-          <!-- Lower Dock: Live Activity Feed & Git Worktrees -->
           <section class="panel-card dock-panel" id="dock-panel" data-dock-mode="activity">
             <div class="dock-header">
-              <div class="dock-tabs" role="tablist" aria-label="Telemetry Panels">
-                <button type="button" class="dock-tab active" data-dock="activity" role="tab" aria-selected="true">
-                  <span>Live Activity</span>
+              <div class="dock-tabs" role="tablist" aria-label="Telemetry panels" data-i18n-aria-label="dock.tabs">
+                <button type="button" class="dock-tab active" id="dock-tab-activity" data-dock="activity" role="tab" aria-selected="true" aria-controls="dock-activity">
+                  <span data-i18n="dock.activity">Live activity</span>
                   <span class="count-chip" id="activity-count">0</span>
                 </button>
-                <button type="button" class="dock-tab" data-dock="worktrees" role="tab" aria-selected="false">
-                  <span>Git Worktrees</span>
+                <button type="button" class="dock-tab" id="dock-tab-worktrees" data-dock="worktrees" role="tab" aria-selected="false" aria-controls="dock-worktrees" tabindex="-1">
+                  <span data-i18n="dock.worktrees">Git worktrees</span>
                   <span class="count-chip" id="worktree-count">0</span>
                 </button>
-                <button type="button" class="dock-tab" data-dock="split" role="tab" aria-selected="false" title="Show both panels stacked">
-                  <span>Both</span>
+                <button type="button" class="dock-tab" id="dock-tab-split" data-dock="split" role="tab" aria-selected="false" aria-controls="dock-activity dock-worktrees" tabindex="-1" title="Show both panels stacked" data-i18n-title="dock.bothTitle">
+                  <span data-i18n="dock.both">Both</span>
                 </button>
               </div>
-              <button type="button" class="icon-btn" id="btn-refresh-worktrees" title="Refresh Git Worktrees" aria-label="Refresh Git Worktrees">
+              <button type="button" class="icon-btn" id="btn-refresh-worktrees" title="Refresh Git worktrees" data-i18n-title="dock.refreshWorktrees" aria-label="Refresh Git worktrees" data-i18n-aria-label="dock.refreshWorktrees">
                 <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                   <path d="M21 3v6h-6" />
@@ -373,13 +359,13 @@
             </div>
 
             <div class="dock-body">
-              <div class="dock-section dock-activity" id="dock-activity">
-                <div class="dock-section-title">Live Activity Feed</div>
+              <div class="dock-section dock-activity" id="dock-activity" role="tabpanel" aria-labelledby="dock-tab-activity">
+                <div class="dock-section-title" data-i18n="dock.feed">Live activity feed</div>
                 <div class="activity-list" id="activity-list" role="log" aria-live="polite"></div>
               </div>
 
-              <div class="dock-section dock-worktrees" id="dock-worktrees">
-                <div class="dock-section-title">Git Worktrees</div>
+              <div class="dock-section dock-worktrees" id="dock-worktrees" role="tabpanel" aria-labelledby="dock-tab-worktrees">
+                <div class="dock-section-title" data-i18n="dock.worktrees">Git worktrees</div>
                 <div class="worktree-list" id="worktree-list"></div>
               </div>
             </div>
@@ -388,7 +374,6 @@
       </main>
     </section>
 
-    <!-- Tab 2: Agent Designer -->
     <section class="tab-view" id="view-designer" role="tabpanel" aria-labelledby="tab-designer">
       <div class="embed-toolbar">
         <div class="embed-title">
@@ -402,7 +387,6 @@
           <span class="embed-path">/designer</span>
         </div>
         <div class="embed-actions">
-          <!-- Deploy Team Preset Dropdown -->
           <div class="preset-dropdown" id="team-preset-dropdown">
             <button type="button" class="btn btn-primary btn-sm" id="btn-deploy-team-toggle" aria-haspopup="menu" aria-expanded="false">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -411,32 +395,32 @@
                 <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
                 <path d="M16 3.13a4 4 0 0 1 0 7.75" />
               </svg>
-              <span>Deploy Team Preset</span>
+              <span data-i18n="designer.deploy">Deploy team preset</span>
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m6 9 6 6 6-6" />
               </svg>
             </button>
-            <div class="preset-menu hidden" id="team-preset-menu" role="menu" aria-label="Team Presets"></div>
+            <div class="preset-menu hidden" id="team-preset-menu" role="menu" aria-label="Team presets" data-i18n-aria-label="designer.presets"></div>
           </div>
 
           <button type="button" class="btn btn-secondary btn-sm" id="btn-designer-spawn">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
-            <span>Quick Spawn Agent</span>
+            <span data-i18n="designer.quickSpawn">Quick spawn agent</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-designer-reload">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
             </svg>
-            <span>Reload</span>
+            <span data-i18n="designer.reload">Reload</span>
           </button>
           <a class="btn btn-secondary btn-sm" href="/designer" target="_blank" rel="noopener noreferrer">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
             </svg>
-            <span>Open in New Tab</span>
+            <span data-i18n="designer.newTab">Open in new tab</span>
           </a>
         </div>
       </div>
@@ -444,15 +428,14 @@
     </section>
   </div>
 
-  <!-- Spawn / New Agent Modal -->
   <div class="modal-backdrop hidden" id="agent-modal" role="dialog" aria-modal="true" aria-labelledby="agent-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="agent-modal-title">Spawn New Agent</h2>
-          <p class="modal-subtitle">Register a new agent card into the Agentorium hierarchy.</p>
+          <h2 id="agent-modal-title" data-i18n="modal.spawnTitle">Spawn new agent</h2>
+          <p class="modal-subtitle" data-i18n="modal.spawnSub">Add a new agent card to the hierarchy.</p>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Close modal">
+        <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Close dialog" data-i18n-aria-label="modal.closeLabel">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -462,41 +445,41 @@
       <form class="modal-form" id="agent-form" autocomplete="off">
         <div class="form-grid">
           <div class="form-field">
-            <label for="agent-name">Name <span class="req">*</span></label>
-            <input id="agent-name" name="name" type="text" required placeholder="e.g. Security Auditor" />
+            <label for="agent-name"><span data-i18n="modal.name">Name</span> <span class="req">*</span></label>
+            <input id="agent-name" name="name" type="text" required placeholder="e.g. Security Auditor" data-i18n-placeholder="modal.namePlaceholder" />
           </div>
           <div class="form-field">
-            <label for="agent-role">Role</label>
-            <input id="agent-role" name="role" type="text" placeholder="e.g. Auth &amp; OWASP Review" />
+            <label for="agent-role" data-i18n="modal.role">Role</label>
+            <input id="agent-role" name="role" type="text" placeholder="e.g. Auth &amp; OWASP review" data-i18n-placeholder="modal.rolePlaceholder" />
           </div>
         </div>
 
         <div class="form-grid">
           <div class="form-field">
-            <label for="agent-route-primary">Elsődleges előfizetés &amp; modell</label>
+            <label for="agent-route-primary" data-i18n="modal.primary">Primary subscription and model</label>
             <select id="agent-route-primary" name="route_primary">
-              <option value="">Alapértelmezett (CCR)</option>
+              <option value="" data-i18n="modal.defaultCcr">Default (CCR)</option>
             </select>
           </div>
           <div class="form-field">
-            <label for="agent-route-fb1">1. Fallback modell</label>
+            <label for="agent-route-fb1" data-i18n="modal.fallback1">Fallback model 1</label>
             <select id="agent-route-fb1" name="route_fallback_1">
-              <option value="">Nincs</option>
+              <option value="" data-i18n="common.none">None</option>
             </select>
           </div>
         </div>
 
         <div class="form-grid">
           <div class="form-field">
-            <label for="agent-route-fb2">2. Fallback modell</label>
+            <label for="agent-route-fb2" data-i18n="modal.fallback2">Fallback model 2</label>
             <select id="agent-route-fb2" name="route_fallback_2">
-              <option value="">Nincs</option>
+              <option value="" data-i18n="common.none">None</option>
             </select>
           </div>
           <div class="form-field">
-            <label for="agent-route-fb3">3. Fallback modell</label>
+            <label for="agent-route-fb3" data-i18n="modal.fallback3">Fallback model 3</label>
             <select id="agent-route-fb3" name="route_fallback_3">
-              <option value="">Nincs</option>
+              <option value="" data-i18n="common.none">None</option>
             </select>
           </div>
         </div>
@@ -506,85 +489,83 @@
 
         <div class="form-grid">
           <div class="form-field">
-            <label for="agent-parent">Parent Agent</label>
+            <label for="agent-parent" data-i18n="modal.parent">Parent agent</label>
             <select id="agent-parent" name="parent_id">
-              <option value="">None (Root Agent)</option>
+              <option value="" data-i18n="modal.rootAgent">None (root agent)</option>
             </select>
           </div>
           <div class="form-field">
-            <label for="agent-worktree">Git Worktree / Branch</label>
-            <input id="agent-worktree" name="worktree" type="text" list="worktree-presets" placeholder="e.g. feat/auth" />
+            <label for="agent-worktree" data-i18n="modal.worktree">Git worktree / branch</label>
+            <input id="agent-worktree" name="worktree" type="text" list="worktree-presets" placeholder="e.g. feat/auth" data-i18n-placeholder="modal.worktreePlaceholder" />
             <datalist id="worktree-presets"></datalist>
           </div>
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancel</button>
-          <button type="submit" class="btn btn-primary" id="btn-submit-agent">Spawn Agent</button>
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-agent" data-i18n="modal.spawn">Spawn agent</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Settings Modal: Accounts & API -->
   <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card modal-card-wide">
       <div class="modal-header">
         <div>
-          <h2 id="settings-modal-title">Beállítások</h2>
-          <p class="modal-subtitle">Accounts (OAuth fiókok) és API szolgáltatók kezelése — vegyél fel annyit, amennyit szeretnél.</p>
+          <h2 id="settings-modal-title" data-i18n="top.settings">Settings</h2>
+          <p class="modal-subtitle" data-i18n="settings.sub">Manage OAuth accounts and API providers. Add as many as you like.</p>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-settings" aria-label="Beállítások bezárása">
+        <button type="button" class="icon-btn" id="btn-close-settings" aria-label="Close settings" data-i18n-aria-label="settings.closeLabel">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
       </div>
 
-      <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings Sections">
-        <button type="button" class="settings-tab active" data-settings-tab="oauth" role="tab" aria-selected="true">
-          <span>Accounts</span>
+      <div class="settings-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" data-i18n-aria-label="settings.sections">
+        <button type="button" class="settings-tab active" id="settings-tab-oauth" data-settings-tab="oauth" role="tab" aria-selected="true" aria-controls="settings-pane-oauth">
+          <span data-i18n="settings.accounts">Accounts</span>
           <span class="count-chip" id="settings-accounts-count">0</span>
         </button>
-        <button type="button" class="settings-tab" data-settings-tab="apikeys" role="tab" aria-selected="false">
+        <button type="button" class="settings-tab" id="settings-tab-apikeys" data-settings-tab="apikeys" role="tab" aria-selected="false" aria-controls="settings-pane-apikeys" tabindex="-1">
           <span>API</span>
           <span class="count-chip" id="settings-apis-count">0</span>
         </button>
-        <button type="button" class="settings-tab" data-settings-tab="routing" role="tab" aria-selected="false">
-          <span>Routing &amp; Modellek</span>
+        <button type="button" class="settings-tab" id="settings-tab-routing" data-settings-tab="routing" role="tab" aria-selected="false" aria-controls="settings-pane-routing" tabindex="-1">
+          <span data-i18n="settings.routing">Routing &amp; models</span>
         </button>
-        <button type="button" class="settings-tab" data-settings-tab="updates" role="tab" aria-selected="false">
-          <span>Frissítés &amp; GitHub</span>
+        <button type="button" class="settings-tab" id="settings-tab-updates" data-settings-tab="updates" role="tab" aria-selected="false" aria-controls="settings-pane-updates" tabindex="-1">
+          <span data-i18n="settings.updates">Updates &amp; GitHub</span>
         </button>
       </div>
 
       <div class="settings-body">
-        <!-- Pane 1: Accounts (OAuth Pool) -->
-        <div class="settings-pane" id="settings-pane-oauth">
+        <div class="settings-pane" id="settings-pane-oauth" role="tabpanel" aria-labelledby="settings-tab-oauth">
           <div class="settings-section-head">
             <div>
-              <div class="settings-section-title">Csatlakoztatott fiókok</div>
-              <div class="settings-section-sub">Több fiók esetén round-robin poolban működnek (pl. 2 Claude + 6 Codex).</div>
+              <div class="settings-section-title" data-i18n="accounts.title">Connected accounts</div>
+              <div class="settings-section-sub" data-i18n="accounts.sub">Multiple accounts work as a round-robin pool (e.g. 2 Claude + 6 Codex).</div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-account">+ New Account</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-account" data-i18n="accounts.new">+ New account</button>
           </div>
 
           <div class="oauth-job-banner hidden" id="oauth-job-banner" role="status" aria-live="polite">
             <div class="oauth-job-head">
               <div>
-                <strong id="oauth-job-title">OAuth bejelentkezés folyamatban</strong>
-                <span class="oauth-job-status-pill" id="oauth-job-status-pill">Várakozás</span>
+                <strong id="oauth-job-title" data-i18n="oauth.inProgress">OAuth sign-in in progress</strong>
+                <span class="oauth-job-status-pill" id="oauth-job-status-pill" data-i18n="oauth.waitingShort">Waiting</span>
               </div>
-              <button type="button" class="btn btn-danger btn-xs" id="btn-oauth-cancel">Mégse</button>
+              <button type="button" class="btn btn-danger btn-xs" id="btn-oauth-cancel" data-i18n="common.cancel">Cancel</button>
             </div>
             <div class="oauth-device-box hidden" id="oauth-device-box">
-              <span class="oauth-label">Device Code:</span>
+              <span class="oauth-label" data-i18n="oauth.deviceCode">Device code:</span>
               <code class="oauth-device-code" id="oauth-device-code"></code>
-              <button type="button" class="btn btn-secondary btn-xs" id="btn-copy-device-code">Kód másolása</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-copy-device-code" data-i18n="oauth.copyCode">Copy code</button>
             </div>
             <div class="oauth-url-row hidden" id="oauth-url-row">
-              <a id="oauth-auth-link" href="#" target="_blank" rel="noopener noreferrer" class="oauth-auth-link">Hitelesítési link megnyitása</a>
-              <button type="button" class="btn btn-primary btn-xs" id="btn-copy-auth-url">Link másolása (Inkognitóhoz)</button>
+              <a id="oauth-auth-link" href="#" target="_blank" rel="noopener noreferrer" class="oauth-auth-link" data-i18n="oauth.openLink">Open the sign-in link</a>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-copy-auth-url" data-i18n="oauth.copyLink">Copy link (for a private window)</button>
             </div>
             <div class="oauth-job-msg" id="oauth-job-msg"></div>
           </div>
@@ -592,44 +573,42 @@
           <div class="accounts-list" id="accounts-list"></div>
 
           <div class="settings-models-strip" id="settings-live-models-wrap">
-            <div class="settings-models-title">Élő CLIProxyAPI modellek (<span id="settings-live-models-count">0</span>)</div>
+            <div class="settings-models-title"><span data-i18n="oauth.liveModels">Live CLIProxyAPI models</span> (<span id="settings-live-models-count">0</span>)</div>
             <div class="settings-models-list" id="settings-live-models"></div>
           </div>
         </div>
 
-        <!-- Pane 2: API Providers (.env + CCR) -->
-        <div class="settings-pane hidden" id="settings-pane-apikeys">
+        <div class="settings-pane hidden" id="settings-pane-apikeys" role="tabpanel" aria-labelledby="settings-tab-apikeys">
           <div class="settings-section-head">
             <div>
-              <div class="settings-section-title">Beállított API szolgáltatók</div>
-              <div class="settings-section-sub">A kulcsok biztonságosan a <code>.env</code> fájlban tárolódnak, és automatikusan szinkronizálódnak a CCR-be.</div>
+              <div class="settings-section-title" data-i18n="api.title">Configured API providers</div>
+              <div class="settings-section-sub"><span data-i18n="api.storedBefore">Keys are stored in the</span> <code>.env</code> <span data-i18n="api.storedAfter">file and synced to CCR automatically.</span></div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-api">+ Hozzáadás</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-api" data-i18n="api.addButton">+ Add</button>
           </div>
 
           <div class="accounts-list" id="api-entries-list"></div>
         </div>
 
-        <!-- Pane 3: Routing & Models -->
-        <div class="settings-pane hidden" id="settings-pane-routing">
+        <div class="settings-pane hidden" id="settings-pane-routing" role="tabpanel" aria-labelledby="settings-tab-routing">
           <div class="routing-form-card claude-app-mode-card" id="claude-app-mode-card">
             <div class="settings-section-head">
               <div>
                 <div class="settings-section-title">
-                  <span>Claude alkalmazás mód (Desktop &amp; CLI)</span>
-                  <span class="pricing-badge is-custom" id="claude-app-mode-badge">Ellenőrzés…</span>
+                  <span data-i18n="claude.title">Claude app mode (Desktop &amp; CLI)</span>
+                  <span class="pricing-badge is-custom" id="claude-app-mode-badge" data-i18n="claude.checking">Checking…</span>
                 </div>
                 <div class="settings-section-sub" id="claude-app-mode-desc">
-                  <strong>Eredeti Claude</strong> módban a rendes Claude Desktop és CLI a saját beépített Anthropic modelljeit (Opus / Sonnet / Haiku) mutatja, miközben az Agentorium továbbra is a CCR-en és az összes OAuth fiókon/API-n fut. <strong>CCR (3P Gateway)</strong> módban a Claude Desktop a CCR modelllistáját jeleníti meg.
+                  <strong data-i18n="claude.nativeName">Original Claude</strong>: <span data-i18n="claude.nativeDesc">Claude Desktop and CLI show their built-in Anthropic models (Opus / Sonnet / Haiku), while Agentorium keeps using CCR and all OAuth accounts and APIs.</span> <strong data-i18n="claude.ccrName">CCR (3P Gateway)</strong>: <span data-i18n="claude.ccrDesc">Claude Desktop shows the CCR model list.</span>
                 </div>
               </div>
             </div>
-            <div class="claude-mode-toggle" role="group" aria-label="Claude alkalmazás mód váltó">
-              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-claude-mode-native" data-mode="native">
-                Eredeti Claude (Beépített modellek)
+            <div class="claude-mode-toggle" role="group" aria-label="Claude app mode switch" data-i18n-aria-label="claude.toggle">
+              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-claude-mode-native" data-mode="native" data-i18n="claude.nativeButton">
+                Original Claude (built-in models)
               </button>
-              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-claude-mode-ccr" data-mode="ccr_3p">
-                CCR 3P Gateway (Összes modell)
+              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-claude-mode-ccr" data-mode="ccr_3p" data-i18n="claude.ccrButton">
+                CCR 3P Gateway (all models)
               </button>
             </div>
             <div class="claude-mode-hint hidden" id="claude-app-mode-hint"></div>
@@ -638,38 +617,38 @@
           <form class="routing-form-card" id="settings-routing-form" autocomplete="off">
             <div class="settings-section-head">
               <div>
-                <div class="settings-section-title">Fő Agent (Project Manager / CCR Alapértelmezett)</div>
-                <div class="settings-section-sub">Válaszd ki pontosan melyik fiók/előfizetés melyik modellje legyen az elsődleges, és mi a 3 szintű fallback lánc.</div>
+                <div class="settings-section-title" data-i18n="routing.mainTitle">Main agent (Project Manager / CCR default)</div>
+                <div class="settings-section-sub" data-i18n="routing.mainSub">Choose which account and model is primary, and the three-level fallback chain.</div>
               </div>
-              <button type="submit" class="btn btn-primary btn-sm" id="btn-save-routing">Mentés &amp; CCR alkalmazás</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="btn-save-routing" data-i18n="routing.saveApply">Save &amp; apply to CCR</button>
             </div>
             <div class="form-grid">
               <div class="form-field">
-                <label for="route-global-primary">Elsődleges modell (Primary)</label>
+                <label for="route-global-primary" data-i18n="routing.primary">Primary model</label>
                 <select id="route-global-primary"></select>
               </div>
               <div class="form-field">
-                <label for="route-global-think">Gondolkodó / Think modell</label>
+                <label for="route-global-think" data-i18n="routing.think">Thinking model</label>
                 <select id="route-global-think"></select>
               </div>
             </div>
             <div class="form-grid">
               <div class="form-field">
-                <label for="route-global-fb1">1. számú Fallback modell</label>
+                <label for="route-global-fb1" data-i18n="modal.fallback1">Fallback model 1</label>
                 <select id="route-global-fb1"></select>
               </div>
               <div class="form-field">
-                <label for="route-global-fb2">2. számú Fallback modell</label>
+                <label for="route-global-fb2" data-i18n="modal.fallback2">Fallback model 2</label>
                 <select id="route-global-fb2"></select>
               </div>
             </div>
             <div class="form-grid">
               <div class="form-field">
-                <label for="route-global-fb3">3. számú Fallback modell</label>
+                <label for="route-global-fb3" data-i18n="modal.fallback3">Fallback model 3</label>
                 <select id="route-global-fb3"></select>
               </div>
               <div class="form-field">
-                <label for="route-global-bg">Háttér (Background) modell</label>
+                <label for="route-global-bg" data-i18n="routing.background">Background model</label>
                 <select id="route-global-bg"></select>
               </div>
             </div>
@@ -677,46 +656,46 @@
 
           <div class="settings-section-head">
             <div>
-              <div class="settings-section-title">Aktív Agentek modelljei</div>
-              <div class="settings-section-sub">Minden egyes agenthez külön-külön beállíthatod a fiókot, modellt és a 3 fallback modellt.</div>
+              <div class="settings-section-title" data-i18n="routing.agentsTitle">Models of active agents</div>
+              <div class="settings-section-sub" data-i18n="routing.agentsSub">Set the account, model and three fallbacks for each agent separately.</div>
             </div>
           </div>
           <div class="accounts-list" id="settings-agents-routing-list"></div>
         </div>
 
-        <!-- Pane 4: Auto-update -->
-        <div class="settings-pane hidden" id="settings-pane-updates">
+        <div class="settings-pane hidden" id="settings-pane-updates" role="tabpanel" aria-labelledby="settings-tab-updates">
           <div class="routing-form-card">
             <div class="settings-section-head">
               <div>
-                <div class="settings-section-title">Telepített verzió: <span id="update-current">…</span></div>
+                <div class="settings-section-title"><span data-i18n="update.installed">Installed version:</span> <span id="update-current">…</span></div>
                 <div class="settings-section-sub" id="update-message" role="status" aria-live="polite"></div>
                 <div class="settings-section-sub" id="update-meta"></div>
               </div>
               <div class="update-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-update-check">Frissítés keresése</button>
-                <button type="button" class="btn btn-primary btn-sm hidden" id="btn-update-install">Telepítés és újraindítás</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-update-check" data-i18n="update.check">Check for updates</button>
+                <button type="button" class="btn btn-primary btn-sm hidden" id="btn-update-install" data-i18n="update.install">Install and restart</button>
               </div>
             </div>
             <label class="update-toggle">
               <input type="checkbox" id="update-auto">
-              <span>Új verzió automatikus letöltése, telepítése és újraindítás</span>
+              <span data-i18n="update.auto">Download, install and restart automatically for new versions</span>
             </label>
             <div class="form-field">
-              <label for="update-interval">Keresés gyakorisága (induláskor mindig keres)</label>
+              <label for="update-interval" data-i18n="update.interval">Check frequency (always checks at startup)</label>
               <select id="update-interval"></select>
             </div>
           </div>
           <div class="routing-form-card">
             <div class="settings-section-head">
               <div>
-                <div class="settings-section-title">GitHub fiók és napló</div>
+                <div class="settings-section-title" data-i18n="github.accountTitle">GitHub account and log</div>
                 <div class="settings-section-sub" id="github-account">…</div>
-                <div class="settings-section-sub">A hibákhoz a napló a <code>logs/</code> mappában van.</div>
+                <div class="settings-section-sub"><span data-i18n="github.logsLabel">Error log folder:</span> <code>logs/</code></div>
               </div>
               <div class="update-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-open-logs">Naplómappa megnyitása</button>
-                <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-github-logout">Kijelentkezés</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-run-setup" data-i18n="github.setup">Setup wizard</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-open-logs" data-i18n="github.openLogs">Open log folder</button>
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-github-logout" data-i18n="accounts.logout">Sign out</button>
               </div>
             </div>
           </div>
@@ -724,22 +703,21 @@
       </div>
 
       <div class="modal-footer settings-footer">
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-usage">Keretek frissítése</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-sync">CCR Szinkronizálás</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-settings-footer">Bezárás</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-usage" data-i18n="usage.refresh">Refresh quotas</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-sync" data-i18n="sync.button">Sync CCR</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-settings-footer" data-i18n="common.close">Close</button>
       </div>
     </div>
   </div>
 
-  <!-- Sub-Modal: Add New OAuth Account -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="add-account-modal" role="dialog" aria-modal="true" aria-labelledby="add-account-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
         <div>
-          <h2 id="add-account-title">Új fiók hozzáadása (OAuth)</h2>
-          <p class="modal-subtitle">Válassz fióktípust, nevezd el, majd nyomj a Hozzáadás gombra az OAuth belépéshez.</p>
+          <h2 id="add-account-title" data-i18n="add.title">Add account (OAuth)</h2>
+          <p class="modal-subtitle" data-i18n="add.sub">Pick an account type, name it, then press Add to sign in.</p>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-add-account" aria-label="Bezárás">
+        <button type="button" class="icon-btn" id="btn-close-add-account" aria-label="Close" data-i18n-aria-label="common.close">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -748,39 +726,38 @@
 
       <form class="modal-form" id="add-account-form" autocomplete="off">
         <div class="form-field">
-          <label>Fióktípus <span class="req">*</span></label>
+          <label><span data-i18n="add.type">Account type</span> <span class="req">*</span></label>
           <div class="provider-picker-grid" id="add-account-provider-grid"></div>
-          <div class="settings-subtle-note">DeepSeek, OpenRouter, Groq vagy egyéb API kulcs? Használd az <strong>API</strong> fület!</div>
+          <div class="settings-subtle-note"><span data-i18n="add.apiNote">DeepSeek, OpenRouter, Groq or another API key? Use this tab:</span> <strong>API</strong></div>
         </div>
 
         <div class="form-grid">
           <div class="form-field">
-            <label for="new-account-name">Fiók elnevezése</label>
-            <input id="new-account-name" type="text" placeholder="pl. Claude #2 vagy Codex #1" maxlength="80" />
+            <label for="new-account-name" data-i18n="add.name">Account name</label>
+            <input id="new-account-name" type="text" placeholder="e.g. Claude #2 or Codex #1" data-i18n-placeholder="add.namePlaceholder" maxlength="80" />
           </div>
           <div class="form-field">
-            <label for="new-account-mode">Belépési mód</label>
+            <label for="new-account-mode" data-i18n="add.mode">Sign-in method</label>
             <select id="new-account-mode"></select>
           </div>
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-add-account">Mégse</button>
-          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-add-account">Hozzáadás</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-add-account" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-add-account" data-i18n="common.add">Add</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Sub-Modal: Add / Edit API Provider -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="add-api-modal" role="dialog" aria-modal="true" aria-labelledby="add-api-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
         <div>
-          <h2 id="add-api-title">API szolgáltató hozzáadása</h2>
-          <p class="modal-subtitle">Válaszd ki a szolgáltatót, add meg a kulcsot, és nyomj a Hozzáadás gombra.</p>
+          <h2 id="add-api-title">Add API provider</h2>
+          <p class="modal-subtitle" data-i18n="api.addSub">Choose a provider, enter the key and press Add.</p>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-add-api" aria-label="Bezárás">
+        <button type="button" class="icon-btn" id="btn-close-add-api" aria-label="Close" data-i18n-aria-label="common.close">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -790,51 +767,50 @@
       <form class="modal-form" id="add-api-form" autocomplete="off">
         <div class="form-grid">
           <div class="form-field">
-            <label for="new-api-provider">Szolgáltató <span class="req">*</span></label>
+            <label for="new-api-provider"><span data-i18n="common.provider">Provider</span> <span class="req">*</span></label>
             <select id="new-api-provider" required></select>
           </div>
           <div class="form-field">
-            <label for="new-api-label">Elnevezés (opcionális)</label>
-            <input id="new-api-label" type="text" placeholder="pl. DeepSeek Fő" maxlength="64" />
+            <label for="new-api-label" data-i18n="api.label">Label (optional)</label>
+            <input id="new-api-label" type="text" placeholder="e.g. DeepSeek main" data-i18n-placeholder="api.labelPlaceholder" maxlength="64" />
           </div>
         </div>
 
         <div class="form-field">
-          <label for="new-api-key">API kulcs</label>
+          <label for="new-api-key" data-i18n="api.key">API key</label>
           <div class="apikey-input-row">
-            <input id="new-api-key" type="password" autocomplete="new-password" placeholder="Illeszd be az API kulcsot..." />
-            <button type="button" class="btn btn-ghost btn-xs" id="btn-toggle-new-api-key">Mutat</button>
+            <input id="new-api-key" data-i18n-placeholder="api.keyPlaceholder" type="password" autocomplete="new-password" placeholder="Paste the API key…" />
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-toggle-new-api-key" data-i18n="common.show">Show</button>
           </div>
         </div>
 
         <div class="form-grid hidden" id="new-api-extra-fields">
           <div class="form-field">
-            <label for="new-api-url">Endpoint URL</label>
+            <label for="new-api-url" data-i18n="api.endpoint">Endpoint URL</label>
             <input id="new-api-url" type="text" placeholder="https://api.example.com/v1/chat/completions" />
           </div>
           <div class="form-field hidden" id="new-api-models-wrap">
-            <label for="new-api-models">Modellek (vesszővel elválasztva)</label>
+            <label for="new-api-models" data-i18n="api.models">Models (comma-separated)</label>
             <input id="new-api-models" type="text" placeholder="model-a, model-b" />
           </div>
         </div>
 
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-add-api">Mégse</button>
-          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-add-api">Hozzáadás</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-add-api" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-add-api" data-i18n="common.add">Add</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Sub-Modal: Per-Agent Model & 3-Tier Fallback Config -->
   <div class="modal-backdrop modal-backdrop-sub hidden" id="agent-model-modal" role="dialog" aria-modal="true" aria-labelledby="agent-model-modal-title">
     <div class="modal-card modal-card-sub">
       <div class="modal-header">
         <div>
-          <h2 id="agent-model-modal-title">Agent modell &amp; fallback beállítása</h2>
-          <p class="modal-subtitle" id="agent-model-modal-sub">Válassz pontos fiókot/előfizetést, modellt és akár 3 fallback modellt.</p>
+          <h2 id="agent-model-modal-title" data-i18n="agentModel.title">Agent model and fallbacks</h2>
+          <p class="modal-subtitle" id="agent-model-modal-sub" data-i18n="agentModel.sub">Choose the exact account, model and up to three fallback models.</p>
         </div>
-        <button type="button" class="icon-btn" id="btn-close-agent-model" aria-label="Bezárás">
+        <button type="button" class="icon-btn" id="btn-close-agent-model" aria-label="Close" data-i18n-aria-label="common.close">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
@@ -843,38 +819,43 @@
 
       <form class="modal-form" id="agent-model-form" autocomplete="off">
         <div class="form-field">
-          <label for="agent-cfg-primary">Elsődleges előfizetés &amp; modell (Primary)</label>
+          <label for="agent-cfg-primary" data-i18n="modal.primary">Primary subscription and model</label>
           <select id="agent-cfg-primary"></select>
         </div>
         <div class="form-grid">
           <div class="form-field">
-            <label for="agent-cfg-fb1">1. Fallback modell</label>
+            <label for="agent-cfg-fb1" data-i18n="modal.fallback1">Fallback model 1</label>
             <select id="agent-cfg-fb1"></select>
           </div>
           <div class="form-field">
-            <label for="agent-cfg-fb2">2. Fallback modell</label>
+            <label for="agent-cfg-fb2" data-i18n="modal.fallback2">Fallback model 2</label>
             <select id="agent-cfg-fb2"></select>
           </div>
         </div>
         <div class="form-field">
-          <label for="agent-cfg-fb3">3. Fallback modell</label>
+          <label for="agent-cfg-fb3" data-i18n="modal.fallback3">Fallback model 3</label>
           <select id="agent-cfg-fb3"></select>
         </div>
         <label class="routing-check-row hidden" id="agent-cfg-sync-global-wrap">
           <input type="checkbox" id="agent-cfg-sync-global" />
-          <span>Alkalmazás globális CCR alapértelmezettként is (minden új Claude Code sessionhöz)</span>
+          <span data-i18n="agentModel.syncGlobal">Also apply as the global CCR default (every new Claude Code session)</span>
         </label>
         <div class="modal-footer">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-agent-model">Mégse</button>
-          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-agent-model">Mentés</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-agent-model" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="btn-submit-agent-model" data-i18n="common.save">Save</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Toast Stack -->
   <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="false"></div>
 
+  <script src="/static/locales/en.js" defer></script>
+  <script src="/static/locales/hu.js" defer></script>
+  <script src="/static/locales/de.js" defer></script>
+  <script src="/static/locales/es.js" defer></script>
+  <script src="/static/locales/fr.js" defer></script>
+  <script src="/static/i18n.js" defer></script>
   <script src="/static/office2d_embed.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>

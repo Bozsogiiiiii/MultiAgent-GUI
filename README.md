@@ -1,249 +1,244 @@
 <div align="center">
 
 <h1>Agentorium</h1>
-<p><strong>Windows 11 Multi-Agent Orchestration Hub &amp; Native Desktop App</strong></p>
-<p>Egyesített, helyi vezérlőközpont több OAuth előfizetés, 16 API szolgáltató, kétirányú Claude Code hookok,<br/>élő MCP agent-to-agent koordináció és 3 azonnali vizualizációs mód kezelésére.</p>
+
+<p><strong>A local control center for running a team of Claude Code agents on Windows 11.</strong></p>
+
+<p>One window for your subscriptions, API keys, model routing and fallbacks,<br/>live agent-to-agent coordination and permission approvals.</p>
 
 <p>
-  <img src="https://img.shields.io/badge/Windows-11-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 11" />
-  <img src="https://img.shields.io/badge/Python-3.12%20Stdlib-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12 Stdlib" />
-  <img src="https://img.shields.io/badge/Desktop-Edge%20WebView2-0A7E8C?style=for-the-badge&logo=microsoftedge&logoColor=white" alt="Edge WebView2" />
-  <img src="https://img.shields.io/badge/Office%203D-Three.js-000000?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js Office 3D" />
-  <img src="https://img.shields.io/badge/MCP-Stdio%20JSON--RPC-7C3AED?style=for-the-badge" alt="MCP Stdio" />
-  <img src="https://img.shields.io/badge/Router-CCR%20%2B%20CLIProxyAPI-0F766E?style=for-the-badge" alt="CCR and CLIProxyAPI" />
-  <img src="https://img.shields.io/badge/Tests-14%2F14%20OK-10B981?style=for-the-badge" alt="Tests 14/14 OK" />
+  <img src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows11&logoColor=white" alt="Windows 11" />
+  <img src="https://img.shields.io/badge/server-Python%203.12%20stdlib-3776AB?logo=python&logoColor=white" alt="Server: Python 3.12 standard library" />
+  <img src="https://img.shields.io/badge/UI-English%20%7C%20Magyar%20%7C%20Deutsch%20%7C%20Espa%C3%B1ol%20%7C%20Fran%C3%A7ais-0A7E8C" alt="UI languages: English, Hungarian, German, Spanish, French" />
+  <img src="https://img.shields.io/badge/MCP-stdio%20JSON--RPC-7C3AED" alt="MCP over stdio" />
 </p>
 
 <p>
-  <a href="#-előnézet">Előnézet</a> ·
-  <a href="#-fő-funkciók">Fő funkciók</a> ·
-  <a href="#-architektúra">Architektúra</a> ·
-  <a href="#-gyorsindítás">Gyorsindítás</a> ·
-  <a href="#-modellek-és-árazás">Modellek &amp; Árazás</a> ·
-  <a href="#-mcp-koordináció">MCP</a> ·
-  <a href="#-dokumentáció">Dokumentáció</a>
+  <a href="#what-it-is">What it is</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#error-reporting-and-privacy">Privacy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
 </div>
 
 ---
 
-## 📸 Előnézet
+## What it is
+
+Agentorium is a small local web server (`http://127.0.0.1:8787`), with an optional native desktop window, that drives the [Claude Code](https://claude.com/claude-code) CLI. It puts these in front of you in one place:
+
+- live agent sessions with streamed chat and Approve / Deny prompts,
+- several OAuth subscription accounts (through CLIProxyAPI) and many API providers,
+- routing through `claude-code-router` (CCR), with per-agent fallback chains,
+- an MCP server that lets agents see, create and message each other.
+
+It is meant for developers who juggle several AI subscriptions and API keys and want to run multiple specialized agents without losing track of models or cost.
+
+## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/mission-control-normal.png" alt="Agentorium — Normal Mode (Agent Hierarchiafa, Provider Pool, Live Chat)" width="100%" />
+  <img src="docs/screenshots/mission-control-normal.png" alt="Normal mode: agent hierarchy, provider pool and live chat" width="100%" />
   <br/>
-  <sub><b>Normal Mode:</b> SVG hierarchiafa, 12-kapszulás Provider Pool, élő MCP <code>deploy_team</code> beszélgetés és Activity Feed</sub>
+  <sub><b>Normal mode</b> — agent hierarchy, provider pool, live chat and activity feed</sub>
 </p>
 
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/office-2d.png" alt="Office 2D — Izometrikus Pixel Office" width="100%" />
-      <br/>
-      <sub><b>Office 2D (Pixel Office)</b> — Animált izometrikus iroda &amp; 12-LED Pool állvány</sub>
+      <img src="docs/screenshots/office-2d.png" alt="Office 2D view" width="100%" />
+      <br/><sub><b>Office 2D</b> — isometric pixel office</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/settings-accounts.png" alt="Beállítások — OAuth Fiókok és Kvótamérők" width="100%" />
-      <br/>
-      <sub><b>Beállítások — Accounts</b> — Több Claude/Codex OAuth fiók, 5h/7d kvótamérőkkel</sub>
+      <img src="docs/screenshots/settings-accounts.png" alt="Settings: OAuth accounts with usage meters" width="100%" />
+      <br/><sub><b>Settings → Accounts</b> — OAuth accounts and usage meters</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/settings-api.png" alt="Beállítások — API Szolgáltatók és Árazási Jelvények" width="100%" />
-      <br/>
-      <sub><b>Beállítások — API &amp; Árazás</b> — <i>Ingyenes / Fizetős</i> jelvények &amp; élő keretek</sub>
+      <img src="docs/screenshots/settings-api.png" alt="Settings: API providers with pricing badges" width="100%" />
+      <br/><sub><b>Settings → API</b> — providers and pricing badges</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/settings-routing.png" alt="Beállítások — Routing, Fallback és Claude Mód" width="100%" />
-      <br/>
-      <sub><b>Routing &amp; Modellek</b> — <i>Eredeti Claude ↔ CCR 3P</i> váltó &amp; 3 szintű fallback</sub>
+      <img src="docs/screenshots/settings-routing.png" alt="Settings: routing, fallbacks and Claude app mode" width="100%" />
+      <br/><sub><b>Settings → Routing &amp; Models</b> — fallbacks and Claude app mode</sub>
     </td>
   </tr>
 </table>
 
----
+## Features
 
-## ✨ Fő funkciók
+| | |
+|---|---|
+| **Three views** | Normal (agent tree), Office 3D (Three.js, bundled for offline use) and Office 2D (pixel art). Switch with `Alt+1/2/3`. |
+| **Live agents** | Streamed `claude -p` output, per-agent model choice, Git worktree list, activity feed. |
+| **Permission approvals** | Claude Code `PermissionRequest` hooks appear as an Approve / Deny bar. |
+| **OAuth account pool** | 9 sign-in types (Claude, Codex, Google Ultra, Antigravity, xAI, Copilot, Kimi, Devin, Meta); pin a request to one account or round-robin across them. |
+| **API providers** | 16 catalog entries, including a custom OpenAI-compatible endpoint, with Free / Paid / Custom badges and usage meters where the provider exposes data. |
+| **Fallback chains** | Primary → Fallback 1 → 2 → 3 per agent, plus CCR-level fallback. |
+| **Agent-to-agent (MCP)** | 7 tools: `list_agents`, `read_agent_messages`, `spawn_agent`, `deploy_team`, `send_message_to_agent`, `configure_agent`, `list_available_models`. |
+| **Team presets** | Deploy a whole team in one click. An embedded Agent Designer tab is available if you add its optional external build (see below). |
+| **Claude app mode** | Switch your regular Claude Desktop / CLI between its built-in models and the CCR gateway. |
+| **Setup wizard** | Checks and installs what is missing on first run. |
+| **Auto-update and error reports** | Follows the `main` branch; reports are sent only when you press the button. |
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🖥️ 3 Azonnali Vizualizációs Mód</h3>
-      Válts késleltetés nélkül a <b>Normal Mode</b> (SVG hierarchiafa), az offline <b>Office 3D</b> (Three.js fejlesztői HQ) és az <b>Office 2D</b> (izometrikus pixel-art iroda) között — plusz beágyazott <b>Agent Designer</b> és egykattintásos csapat-telepítő presetek.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔐 Multi-Account OAuth Pool</h3>
-      Kezelj tetszőleges számú OAuth fiókot (<b>9 szolgáltatótípus</b>: Claude, Codex, Google Ultra, Antigravity, xAI, Copilot, Kimi, Devin, Meta). Per-fiók <code>prefix</code> (pinned routing) és Round-Robin pool egyszerre támogatott, inkognitó és Device Code belépéssel.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>💰 16 API Szolgáltató + Árazási Jelvények</h3>
-      Beépített és egyéni OpenAI-kompatibilis API szolgáltatók <code>.env</code> perzisztenciával, élő <b>kvótamérő folyamatjelző sávokkal</b> (<code>120s</code> cache) és színes <b>Ingyenes / Fizetős / Egyéni</b> jelölésekkel minden kártyán és modellválasztóban.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🔀 3 Szintű Fallback + Natív Claude Váltó</h3>
-      Per-agent <b>Primary → FB1 → FB2 → FB3</b> fallback lánc automatikus timeout/hiba továbbítással. Egykattintásos <b>Eredeti Claude ↔ CCR 3P Gateway</b> módváltó, hogy a rendes Claude Desktop és CLI mindig visszakaphassa a beépített modelljeit.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>🤖 Natív MCP Agent-to-Agent Koordináció</h3>
-      Az Agentoriumban futó összes élő agent látja a teljes GUI roster listát, és a stdlib <b><code>mission_control</code> MCP szerveren</b> (7 tool) keresztül képes új agentet/csapatot létrehozni, modellt állítani és feladatot delegálni.
-    </td>
-    <td width="50%" valign="top">
-      <h3>🛡️ Kétirányú Claude Code Hookok</h3>
-      Mind a <b>8 Claude Code esemény</b> UTF-8 fail-open hídon keresztül érkezik a felületre — élő <code>PermissionRequest</code> <b>Approve / Deny</b> jóváhagyó sávval, streamelt <code>stream-json</code> chattel és <code>MISSION_CONTROL_AGENT_ID</code> attribúcióval.
-    </td>
-  </tr>
-</table>
+## Quick start
 
----
+### Requirements
 
-## 🏗️ Architektúra
+| Component | Needed for |
+|---|---|
+| Windows 11 (64-bit), PowerShell 5.1+ | Everything |
+| Python 3.12+ on `PATH` | Running from source |
+| Node.js LTS, Claude Code CLI, `claude-code-router` 3.1.6 | Live agents and routing (the wizard can install them) |
+| CLIProxyAPI (`bin/cliproxyapi.exe`) | OAuth accounts (the wizard can install it) |
+| `pywebview` (`pip install pywebview`) and Edge WebView2 | Desktop window only (`app.bat`) |
+| PyInstaller | Building `Agentorium.exe` only |
 
-```mermaid
-flowchart LR
-    UI["Böngésző / Edge WebView2 (Agentorium.exe)"] -->|"HTTP REST + SSE :8787"| MC["Agentorium (server.py)"]
-    MC -->|"claude.exe -p (stream-json)"| CLI["Claude Code CLI"]
-    CLI -->|"stdio JSON-RPC 2.0 (UTF-8)"| MCP["mission_mcp.py (MCP)"]
-    MCP -->|"REST :8787"| MC
-    CLI -->|"stdin/stdout JSON (UTF-8)"| HOOK["mission_hook.py (8 hook)"]
-    HOOK -->|"POST /api/hook"| MC
-    CLI -->|"ANTHROPIC_BASE_URL :3456"| CCR["CCR v3.1.6 (:3456)"]
-    CCR -->|"OAuth pool / prefix :8317"| CP["CLIProxyAPI v8.1.38 (:8317)"]
-    CCR -->|"HTTPS API"| APIS["16 API szolgáltató"]
-    DESK["Claude Desktop (MSIX)"] -.->|"Native mód"| ANTH["Anthropic Cloud"]
-    DESK -.->|"CCR 3P mód"| CCR
-```
-
-| Réteg | Komponens | Port / Fájl |
-|---|---|---|
-| **Asztali alkalmazás** | `Agentorium.exe` (pywebview + Edge WebView2) | `desktop_app.py`, `app.bat` |
-| **Fő szerver & UI** | Python 3.12 stdlib HTTP/SSE + Vanilla JS/HTML/CSS | `http://127.0.0.1:8787` (`server.py`, `static/`) |
-| **Router (CCR)** | `@musistudio/claude-code-router` `v3.1.6` | `3456` (core `3457`, web UI `3458`) |
-| **OAuth Proxy** | `bin/cliproxyapi.exe` `v8.1.38` | `8317` (`configs/cliproxy-config.yaml`) |
-| **MCP Koordináció** | Stdlib stdio JSON-RPC 2.0 szerver (7 tool) | `scripts/mission_mcp.py` |
-| **Hook Bridge** | 8 kétirányú Claude Code hook (fail-open UTF-8) | `hooks/mission_hook.py`, `configs/claude-hooks.json` |
-| **GPU Fallback** | Opcionális Modal szerverless vLLM | `modal_vllm.py` |
-
----
-
-## 🚀 Gyorsindítás
-
-### 1. Környezeti változók (`.env`)
-
-Másold a `.env.example` fájlt `.env` névre, és add meg a használt API kulcsaidat (üresen is hagyhatók — később a GUI **Beállítások → API** füléről is bármikor felvehetők):
+### Run it
 
 ```powershell
-Copy-Item .env.example .env
+git clone https://github.com/Bozsogiiiiii/MultiAgent-GUI.git
+cd MultiAgent-GUI
+Copy-Item .env.example .env   # optional: keys can also be added in the UI
+.\start.bat                   # starts the services and opens the browser
 ```
 
-### 2. Indítás
+| Start with | What you get |
+|---|---|
+| `start.bat` or `.\start.ps1` | CLIProxyAPI, CCR and the server, then the UI in your browser. |
+| `app.bat` or `python desktop_app.py` | The same in a native window. Flags: `--port <N>`, `--no-router`, `--no-claw3d`, `--smoke-test`. |
+| `Agentorium.exe` | The desktop window as a single executable. It is **not** in the repository; build it yourself. |
 
-| Mód | Parancs / Fájl | Leírás |
-|---|---|---|
-| **Asztali EXE** | `Agentorium.exe` | Natív Edge WebView2 ablak, automatikus szolgáltatáskezeléssel. |
-| **Python launcher** | `app.bat` vagy `python desktop_app.py` | Kapcsolók: `--port <N>`, `--no-router`, `--no-claw3d`, `--smoke-test`. |
-| **Böngészős indítás** | `start.bat` vagy `.\start.ps1` | CLIProxyAPI + CCR szinkron + Agentorium szerver + böngésző. |
+`start.ps1` accepts `-NoBrowser`, `-NoRouter`, `-NoClaw3D`, `-InstallHooks` and `-Port <N>`.
 
-```powershell
-# Példa kapcsolók a PowerShell indítóhoz
-.\start.ps1 -NoBrowser       # Böngésző automatikus megnyitása nélkül
-.\start.ps1 -NoRouter        # CLIProxyAPI és CCR kihagyása
-.\start.ps1 -InstallHooks    # Hookok telepítése ~/.claude/settings.json-ba
-.\start.ps1 -Port 8787       # Egyéni port
-```
+Build the executable (needs PyInstaller and pywebview):
 
-### 3. Hookok telepítése és OAuth fiókok
-
-```powershell
-.\scripts\install-hooks.ps1 -DryRun   # Előnézet módosítás nélkül
-.\scripts\install-hooks.ps1           # 8 kétirányú hook telepítése
-.\login-oauth.ps1                     # Opcionális konzolos OAuth beléptető (vagy GUI -> Beállítások -> Accounts)
-```
-
-<details>
-<summary><strong>🛠️ Asztali EXE újrafordítása, tesztelés és billentyűparancsok</strong></summary>
-
-<br/>
-
-**EXE build & smoke teszt:**
 ```powershell
 .\scripts\build-desktop-exe.ps1
 .\Agentorium.exe --smoke-test --no-router --port 8798
 ```
 
-**Szintaxis-ellenőrzés és tesztek** *(előtte állítsd le a futó `Agentorium.exe`-t)*:
+### Claude Code hooks
+
+```powershell
+.\scripts\install-hooks.ps1 -DryRun     # preview
+.\scripts\install-hooks.ps1             # install the 8 hooks (backs up settings.json)
+.\scripts\install-hooks.ps1 -Uninstall  # remove them
+```
+
+## Setup wizard
+
+On first run a six-step wizard walks you through:
+
+1. Welcome
+2. GitHub sign-in (mandatory, see [below](#error-reporting-and-privacy))
+3. Programs: Python, Git and Node.js via `winget`; Claude Code and CCR 3.1.6 via `npm`; CLIProxyAPI from its official GitHub release, checksum-verified
+4. A model account or API key
+5. Project folder
+6. Done
+
+Only that fixed list can be installed. Reopen the wizard from **Settings → Updates & GitHub**. You still need Python to launch from source in the first place, and `winget` for the program installs.
+
+## Languages
+
+The interface is available in **English** (default), **Magyar**, **Deutsch**, **Español** and **Français**. Pick a language with the selector in the header; the choice is remembered. UI strings live in `static/i18n.js` and `static/locales/`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Browser or desktop window"] -->|"REST + SSE :8787"| MC["server.py"]
+    MC -->|"claude -p (stream-json)"| CLI["Claude Code CLI"]
+    CLI -->|"stdio JSON-RPC"| MCP["mission_mcp.py"]
+    MCP -->|"REST"| MC
+    CLI -->|"hook JSON"| HOOK["mission_hook.py"]
+    HOOK -->|"POST /api/hook"| MC
+    CLI -->|":3456"| CCR["claude-code-router"]
+    CCR -->|":8317"| CP["CLIProxyAPI (OAuth pool)"]
+    CCR -->|"HTTPS"| APIS["API providers"]
+```
+
+| Path | Role |
+|---|---|
+| `server.py` | HTTP/SSE server, state, settings, usage meters (Python standard library only) |
+| `static/` | Vanilla HTML / CSS / JavaScript UI and the two office views |
+| `desktop_app.py` | pywebview / Edge WebView2 wrapper |
+| `hooks/mission_hook.py` | Claude Code hook bridge (fail-open) |
+| `scripts/mission_mcp.py` | MCP server |
+| `scripts/sync-ccr-config.py` | Writes `.env` and `data/` settings into CCR's database |
+| `onboarding.py`, `updater.py`, `github_auth.py`, `reporter.py`, `applog.py`, `errorcodes.py` | Wizard, updates, sign-in, reports, logging, error codes |
+
+Ports: `8787` Agentorium, `3456` CCR gateway (`3457` core, `3458` web UI), `8317` CLIProxyAPI. If the optional Claw3D integration is installed: `3000` and `18789`.
+
+**Optional external parts** (not in this repository): the Agent Designer (`vendor/agent-architecture`; without its build the tab shows a placeholder page) and Claw3D (`vendor/claw3d`). `modal_vllm.py` is an optional serverless GPU endpoint on Modal.
+
+## Configuration
+
+| Where | What |
+|---|---|
+| `.env` (from `.env.example`) | API keys and ports. Editable from **Settings → API**. |
+| **Settings → Accounts** or `.\login-oauth.ps1` | OAuth accounts, stored in `.auth/` |
+| **Settings → Routing & Models** | Global and per-agent models and fallbacks |
+| `configs/cliproxy-config.yaml` | CLIProxyAPI |
+| `configs/github.json` | GitHub OAuth App client id (public value) |
+| `configs/report.json` | Optional Discord webhook for error reports |
+
+`.env`, `.auth/`, `bin/`, `data/`, `logs/` and `vendor/` are gitignored. Full key list: [documentation](docs/DOCUMENTATION.md#10-configuration-files-and-environment-variables).
+
+## Updating
+
+The `VERSION` file on `main` is the release marker. Agentorium checks at startup and then every 6 hours (1–24 h selectable), and **auto-install is on by default**. Turn it off under **Settings → Updates**.
+
+- **Git clone:** fetch and fast-forward only; it does nothing if you have local changes or are on another branch.
+- **ZIP copy:** downloads, validates and replaces files, restoring them on failure. `.env`, `.auth/`, `data/`, `bin/`, `vendor/` and executables are never overwritten.
+- While agents are working, installation is postponed (except at startup).
+- Set `MISSION_CONTROL_NO_UPDATE=1` to disable the background check.
+
+## Error reporting and privacy
+
+**Sign-in.** A GitHub sign-in (OAuth device flow) is mandatory in the UI whenever `configs/github.json` contains a client id, as this repository's does. It requests the `public_repo` scope, which grants write access to your public repositories. The token is stored only on your machine in `.auth/github.json`, encrypted with Windows DPAPI, and is used to fetch updates and file reports. The gate is a UI feature; it does not protect the local API.
+
+**Error reports** are never sent automatically. When a model error appears you can press **Report error**, review the text, then send it. It contains:
+
+- Agentorium and Windows version, model and provider
+- error code and error text (up to 1000 characters), your optional note
+- the last few warning / error lines from the log
+
+When you are signed in, the report becomes a **GitHub Issue under your account in this public repository, so anyone can read it**. A Discord webhook is the fallback if one is configured; a copy is always saved in `data/reports/`. Recognized keys, e-mail addresses and Windows user names are redacted, but pattern-based redaction is not perfect — read the preview.
+
+**Other network traffic:** your prompts go to the model providers you choose; the app talks to GitHub for sign-in and updates, to providers for usage meters, and to `winget`, `npm` and GitHub when the wizard installs programs.
+
+**Local security.** The server binds to `127.0.0.1` and has no authentication. Do not expose it to a network. Any local agent can use the MCP tools to create and instruct other agents, so be careful with untrusted repositories.
+
+## Troubleshooting
+
+| Symptom | Try |
+|---|---|
+| Built-in models missing in Claude Desktop | **Settings → Routing & Models → Original Claude**, then quit Claude Desktop fully (tray too) and reopen. |
+| `No answer in time` or router errors | `ccr stop`, then `ccr start` (there is no `ccr restart`). Check your fallback chain. |
+| `429` / `413` from a model | Use a different model or account as fallback. |
+| Port `8787` in use | Close the running app, or pass `-Port` / `--port`. |
+| A second OAuth sign-in replaced the first account | Use the "no browser" mode and open the link in a private window. |
+| `app.bat` does nothing | `pip install pywebview`, or use `start.bat`. |
+
+Logs are in `logs/agentorium.log`. More in the [documentation](docs/DOCUMENTATION.md#11-troubleshooting).
+
+## Development and testing
+
+Close a running Agentorium first: the tests temporarily move `data/mission_state.json`.
+
 ```powershell
 python -m py_compile server.py hooks\mission_hook.py scripts\sync-ccr-config.py scripts\mission_mcp.py
 node --check static\app.js
-python -m unittest tests/test_mission_control.py
+python -m unittest tests/test_mission_control.py tests/test_agent_stop.py
 ```
 
-**Billentyűparancsok:**
-- <kbd>Ctrl</kbd> + <kbd>1</kbd> / <kbd>Ctrl</kbd> + <kbd>2</kbd> — Váltás `Dashboard` és `Agent Designer` között
-- <kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>Alt</kbd> + <kbd>2</kbd> / <kbd>Alt</kbd> + <kbd>3</kbd> — `Normal Mode` / `Office 3D` / `Office 2D`
-- <kbd>Esc</kbd> — Modális ablakok és menük bezárása
-
-</details>
-
----
-
-## 💎 Modellek és árazás
-
-Minden API szolgáltató és modellválasztó egyértelmű árazási jelvénnyel jelenik meg (`:free` végződésű modellek automatikusan **Ingyenes** besorolást kapnak).
-
-<details>
-<summary><strong>📋 Mind a 16 támogatott API szolgáltató megtekintése</strong></summary>
-
-<br/>
-
-| Szolgáltató | Árazás | Szolgáltató | Árazás |
-|---|---|---|---|
-| **Cerebras** | 🟢 Ingyenes | **DeepSeek API** | 🟠 Fizetős |
-| **Google AI Studio (Gemini)** | 🟢 Ingyenes | **OpenAI API (GPT)** | 🟠 Fizetős |
-| **Groq** | 🟢 Ingyenes | **Anthropic API (Claude)** | 🟠 Fizetős |
-| **NVIDIA NIM** | 🟢 Ingyenes | **Grok / xAI API** | 🟠 Fizetős |
-| **GitHub Models** | 🟢 Ingyenes | **Together AI** | 🟠 Fizetős |
-| **OpenRouter** | 🔵 Ingyenes (`:free`) / Fizetős | **Fireworks AI** | 🟠 Fizetős |
-| **Modal vLLM** | 🔵 Saját / Fizetős | **OpenCode Go** | 🟠 Fizetős |
-| **Egyéni (OpenAI-kompatibilis)** | ⚪ Egyéni | **Mistral AI** | 🟠 Fizetős |
-
-</details>
-
----
-
-## 🤖 MCP Koordináció
-
-A `scripts/mission_mcp.py` (tiszta Python 3.12 stdlib) az alábbi **7 toolt** adja minden GUI-ból indított agent kezébe:
-
-| Tool | Feladat |
+| Document | Contents |
 |---|---|
-| `list_agents` | A GUI összes aktív agentjének listázása (státusz, szerep, modell, utolsó válasz) |
-| `read_agent_messages` | Másik GUI agent chat előzményeinek olvasása |
-| `spawn_agent` | Új agent kártya létrehozása a GUI hierarchiafában (opcionális `initial_prompt`) |
-| `deploy_team` | Teljes subagent harness / csapat telepítése egyetlen hívással |
-| `send_message_to_agent` | Feladat küldése másik agentnek (opcionális válaszvárással) |
-| `configure_agent` | Agent nevének, szerepének, elsődleges modelljének és 3 fallbackjének módosítása |
-| `list_available_models` | Elérhető OAuth fiókok, poolok és API modellek listája árazással |
-
----
-
-## 📚 Dokumentáció
-
-| Fájl | Tartalom |
-|---|---|
-| **[AGENTS.md](AGENTS.md)** | Rövid belépőpont és kötelező szabályok AI fejlesztőeszközöknek |
-| **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)** | Teljes felhasználói, üzemeltetési és REST/SSE API referencia |
-| **[docs/TECHNICAL.md](docs/TECHNICAL.md)** | Architektúra, megoldott problémák, kulcsfüggvények és Windows buktatók |
-| **[docs/PROGRESS.md](docs/PROGRESS.md)** | Elkészült funkciók, changelog és jelenlegi futási állapot |
-| **[docs/PLAN.md](docs/PLAN.md)** | Prioritásos fejlesztési roadmap (`P0 / P1 / P2`) |
-
----
-
-<div align="center">
-  <sub>Python 3.12 stdlib · Windows 11 · Privát fejlesztői projekt · Titkok és tokenek szigorúan <code>.gitignore</code>-ban</sub>
-</div>
+| [AGENTS.md](AGENTS.md) | Entry point and hard rules for AI coding tools |
+| [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) | User, operations and REST / SSE API reference |
+| [docs/TECHNICAL.md](docs/TECHNICAL.md) | Architecture, design decisions, Windows pitfalls |

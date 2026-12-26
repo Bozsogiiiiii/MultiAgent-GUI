@@ -1,7 +1,9 @@
 (() => {
   'use strict';
 
-  // Virtual crisp pixel canvas geometry (2:1 isometric diorama)
+  const tr = (key, params) => window.I18N.t(key, params);
+  const trOr = (key, fallback) => (window.I18N.has(key) ? tr(key) : fallback);
+
   const VW = 560;
   const VH = 324;
   const TW = 32;
@@ -42,7 +44,6 @@
     claude_cli: 'Claude CLI',
   };
 
-  // Slot 0 = Executive Lead (PM), Slots 1..8 = 2 isometric rows of 4 subagents
   const DESK_SLOTS = [
     { gx: 4.9, gy: 2.2, isLead: true, label: 'LEAD' },
     { gx: 2.5, gy: 5.4, isLead: false, label: 'A1' },
@@ -122,16 +123,16 @@
     const style = document.createElement('style');
     style.id = 'mission-office2d-styles';
     style.textContent = `
-      .mo2d-root{position:relative;width:100%;height:100%;overflow:hidden;background:#060911;font-family:Inter,system-ui,-apple-system,sans-serif;user-select:none;}
+      .mo2d-root{position:relative;width:100%;height:100%;overflow:hidden;background:var(--bg-canvas);font-family:var(--font-sans);user-select:none;}
       .mo2d-canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;}
-      .mo2d-legend{position:absolute;top:10px;left:12px;z-index:4;display:flex;gap:8px;align-items:center;padding:5px 10px;border-radius:8px;background:rgba(11,17,32,.78);border:1px solid rgba(148,163,184,.2);backdrop-filter:blur(8px);font-size:11px;color:#cbd5e1;font-weight:600;pointer-events:none;}
+      .mo2d-legend{position:absolute;top:10px;left:12px;z-index:4;display:flex;gap:8px;align-items:center;padding:5px 10px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border);backdrop-filter:blur(8px);font-size:11px;color:var(--text-secondary);font-weight:600;pointer-events:none;}
       .mo2d-legend-item{display:inline-flex;align-items:center;gap:5px;}
       .mo2d-legend-item i{width:7px;height:7px;border-radius:50%;display:inline-block;}
-      .mo2d-overflow{display:none;position:absolute;bottom:10px;left:12px;z-index:4;padding:4px 9px;border-radius:6px;background:rgba(251,191,36,.15);border:1px solid rgba(251,191,36,.45);color:#fde68a;font-size:11px;font-weight:600;pointer-events:none;}
-      .mo2d-tip{display:none;position:absolute;z-index:6;pointer-events:none;min-width:170px;max-width:250px;padding:8px 10px;border-radius:8px;background:rgba(8,13,26,.94);border:1px solid rgba(56,189,248,.4);box-shadow:0 10px 28px rgba(0,0,0,.55);color:#e2e8f0;font-size:11px;line-height:1.35;backdrop-filter:blur(10px);}
-      .mo2d-tip-title{font-weight:700;color:#f8fafc;margin-bottom:2px;}
-      .mo2d-tip-sub{color:#94a3b8;font-size:10px;margin-bottom:4px;word-break:break-word;}
-      .mo2d-tip-row{display:flex;justify-content:space-between;gap:12px;font-size:10px;color:#cbd5e1;padding:1px 0;}
+      .mo2d-overflow{display:none;position:absolute;bottom:10px;left:12px;z-index:4;padding:4px 9px;border-radius:6px;background:var(--amber-soft);border:1px solid var(--amber);color:var(--warning-text);font-size:11px;font-weight:600;pointer-events:none;}
+      .mo2d-tip{display:none;position:absolute;z-index:6;pointer-events:none;min-width:170px;max-width:250px;padding:8px 10px;border-radius:8px;background:var(--bg-surface-3);border:1px solid var(--border-strong);box-shadow:var(--shadow-pop);color:var(--text-primary);font-size:11px;line-height:1.35;backdrop-filter:blur(10px);}
+      .mo2d-tip-title{font-weight:700;color:var(--text-primary);margin-bottom:2px;}
+      .mo2d-tip-sub{color:var(--text-muted);font-size:10px;margin-bottom:4px;word-break:break-word;}
+      .mo2d-tip-row{display:flex;justify-content:space-between;gap:12px;font-size:10px;color:var(--text-secondary);padding:1px 0;}
     `;
     document.head.appendChild(style);
   }
@@ -338,10 +339,10 @@
 
       legendEl.replaceChildren();
       const entries = [
-        { dot: '#34d399', label: `Run ${c.running}` },
-        { dot: '#38bdf8', label: `Wait ${c.waiting}` },
-        { dot: '#f87171', label: `Block ${c.blocked}` },
-        { dot: '#4ade80', label: `Done ${c.completed}` },
+        { dot: 'var(--emerald)', label: tr('office.legendRun', { count: c.running }) },
+        { dot: 'var(--accent)', label: tr('office.legendWait', { count: c.waiting }) },
+        { dot: 'var(--rose)', label: tr('office.legendBlock', { count: c.blocked }) },
+        { dot: 'var(--success-text)', label: tr('office.legendDone', { count: c.completed }) },
       ];
       for (const e of entries) {
         const span = document.createElement('span');
@@ -354,7 +355,7 @@
       }
       if (overflowEl) {
         if (overflowCount > 0) {
-          overflowEl.textContent = `+${overflowCount} overflow`;
+          overflowEl.textContent = tr('office.overflow', { count: overflowCount });
           overflowEl.style.display = 'inline-flex';
         } else {
           overflowEl.style.display = 'none';
@@ -454,7 +455,6 @@
         }
       }
 
-      // Data-bus conduit lines
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
       ctx.beginPath();
       const c0 = iso(9.2, 1.5);
@@ -470,7 +470,6 @@
       ctx.lineTo(c3.x, c3.y);
       ctx.stroke();
 
-      // Executive rug
       drawTileDiamond(3.4, 1.2, 3.0, 2.2, '#24304d', '#3c4f7a');
       drawTileDiamond(3.65, 1.45, 2.5, 1.7, '#2c3a5c', '#d97706');
       drawTileDiamond(3.9, 1.7, 2.0, 1.2, '#25314f');
@@ -514,7 +513,6 @@
       drawWhiteboard();
       drawWallClock();
 
-      // Subtle window moonlight wash
       drawPoly([iso(0.15, 1.6), iso(0.15, 5.4), iso(3.4, 5.8), iso(3.4, 2.1)], 'rgba(56, 189, 248, 0.055)');
     }
 
@@ -572,7 +570,6 @@
       });
       ctx.restore();
 
-      // Mullions + sill
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -1031,12 +1028,12 @@
         const p = iso(slot.gx, slot.gy, 0);
         if (!agent) {
           if (state.hoveredTarget?.type === 'desk' && state.hoveredTarget.slotIndex === i) {
-            drawPixelTag(p.x, p.y + 8, 'EMPTY', '#1e293b', '#475569', '#94a3b8');
+            drawPixelTag(p.x, p.y + 8, tr('office.empty'), '#1e293b', '#475569', '#94a3b8');
           }
           continue;
         }
         const status = getEffectiveStatus(agent);
-        const nameRaw = agent.name || agent.role || agent.id || 'Agent';
+        const nameRaw = agent.name || agent.role || agent.id || tr('common.agent');
         const shortName = nameRaw.length > 10 ? nameRaw.slice(0, 9) + '…' : nameRaw;
         const border =
           status === 'Blocked' ? '#f87171' : status === 'Running' ? '#34d399' : status === 'Completed' ? '#4ade80' : slot.isLead ? '#fbbf24' : '#3b4f78';
@@ -1044,11 +1041,11 @@
 
         const bubbleY = p.y - 36 + Math.round(Math.sin(t * 3 + i) * 1.2);
         if (status === 'Running') {
-          drawSpeechBubble(p.x, bubbleY, agent.last_tool ? String(agent.last_tool).slice(0, 8) : 'RUN', '#072b2a', '#34d399', '#a7f3d0');
+          drawSpeechBubble(p.x, bubbleY, agent.last_tool ? String(agent.last_tool).slice(0, 8) : tr('office.bubbleRun'), '#072b2a', '#34d399', '#a7f3d0');
         } else if (status === 'Blocked') {
           const bounce = Math.abs(Math.sin(t * 6.5)) * 4;
           const blink = Math.sin(t * 8) > 0;
-          drawSpeechBubble(p.x, p.y - 37 - bounce, 'PERM?', blink ? '#7f1d1d' : '#450a0a', blink ? '#fbbf24' : '#f87171', '#fef08a');
+          drawSpeechBubble(p.x, p.y - 37 - bounce, tr('office.bubblePerm'), blink ? '#7f1d1d' : '#450a0a', blink ? '#fbbf24' : '#f87171', '#fef08a');
           pxRect(p.x - 4, p.y - 54 - bounce, 8, 9, blink ? '#ef4444' : '#f59e0b');
           pxRect(p.x - 3, p.y - 53 - bounce, 6, 7, '#991b1b');
           pxRect(p.x, p.y - 52 - bounce, 1, 3, '#fef08a');
@@ -1056,7 +1053,7 @@
         } else if (status === 'Waiting') {
           drawSpeechBubble(p.x, bubbleY, '.'.repeat(1 + (Math.floor(t * 2.2 + i) % 3)), '#0f1e38', '#38bdf8', '#bae6fd');
         } else if (status === 'Completed') {
-          drawSpeechBubble(p.x, bubbleY, '✓ OK', '#052e16', '#4ade80', '#bbf7d0');
+          drawSpeechBubble(p.x, bubbleY, tr('office.bubbleOk'), '#052e16', '#4ade80', '#bbf7d0');
           if (Math.random() < 0.03) spawnBurst(slot.gx, slot.gy - 0.1, 20, '#4ade80', 2, 14);
         }
       }
@@ -1184,20 +1181,20 @@
       };
 
       if (target.type === 'server') {
-        addLine('Provider Pool LEDs', 'mo2d-tip-title');
+        addLine(tr('office.ledsTitle'), 'mo2d-tip-title');
         for (const k of POOL_KEYS) {
           const info = state.pool?.[k];
           const st = info?.status || 'unconfigured';
           const col = st === 'online' ? '#34d399' : st === 'configured' ? '#38bdf8' : st === 'offline' ? '#f87171' : '#64748b';
-          addKV(info?.label || POOL_LABELS[k] || k, st, col);
+          addKV(info?.label || POOL_LABELS[k] || k, trOr(`pool.status.${st}`, st), col);
         }
       } else if (target.type === 'whiteboard') {
         const c = getCounts();
-        addLine('Project Whiteboard', 'mo2d-tip-title');
-        addLine(state.projectDir || '(not set)', 'mo2d-tip-sub');
-        addKV('Total Agents', String(c.total));
-        addKV('Running', String(c.running), '#34d399');
-        addKV('Blocked', String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
+        addLine(tr('office.whiteboard'), 'mo2d-tip-title');
+        addLine(state.projectDir || tr('office.notSet'), 'mo2d-tip-sub');
+        addKV(tr('office.totalAgents'), String(c.total));
+        addKV(tr('status.running'), String(c.running), '#34d399');
+        addKV(tr('status.blocked'), String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
       } else if (target.type === 'desk' && target.agentId) {
         const a = (state.agents || []).find((x) => x.id === target.agentId);
         if (!a) { tooltipEl.style.display = 'none'; return; }
@@ -1205,9 +1202,9 @@
         const col = st === 'Running' ? '#34d399' : st === 'Blocked' ? '#f87171' : st === 'Completed' ? '#4ade80' : '#38bdf8';
         addLine(a.name || a.id, 'mo2d-tip-title');
         if (a.role) addLine(a.role, 'mo2d-tip-sub');
-        addKV('Model', `${a.model || '—'} · ${a.provider || '—'}`);
-        addKV('Status', st, col);
-        addKV('Tool', a.last_tool || '—', '#fbbf24');
+        addKV(tr('common.model'), `${a.model || '—'} · ${a.provider || '—'}`);
+        addKV(tr('common.status'), tr(`status.${st.toLowerCase()}`), col);
+        addKV(tr('common.tool'), a.last_tool || '—', '#fbbf24');
       } else {
         tooltipEl.style.display = 'none';
         return;
@@ -1370,6 +1367,13 @@
       particles.length = 0;
       steamPuffs.length = 0;
     }
+
+    window.I18N.onChange(() => {
+      lastLegendKey = '';
+      if (!mounted) return;
+      if (tooltipEl) tooltipEl.style.display = 'none';
+      updateLegend();
+    });
 
     return {
       mount,

@@ -28,3 +28,13 @@ dist/
 *.spec
 Agentorium.exe
 ClaudeMissionControl.exe
+
+# Local/personal AI assistant files
+.claude/settings.local.json
+.claude/*.local.*
+CLAUDE.local.md
+AGENTS.local.md
+
+# Local working notes (kept on disk, never published)
+docs/PLAN.md
+docs/PROGRESS.md
