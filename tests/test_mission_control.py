@@ -1236,5 +1236,14 @@ class TestRequestAndStateHardening(unittest.TestCase):
                 state.agents.pop(f"bulk-{index}", None)
 
 
+class TestDocumentation(unittest.TestCase):
+    def test_html_pages_match_the_markdown(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "build-docs.py"), "--check"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
