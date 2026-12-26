@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Sync Agentorium env vars and configs/ccr-config.json into CCR v3.1.6 SQLite."""
 
 from __future__ import annotations
 
@@ -115,7 +114,6 @@ def _resolve_env_ref(val: str) -> str:
 
 
 def _has_cliproxy_oauth_tokens(auth_dir: Path = CLIPROXY_AUTH_DIR) -> bool:
-    """Return True only when a CLIProxyAPI auth directory contains .json OAuth token files."""
     dirs = [auth_dir]
     alt_dir = REPO_ROOT / "configs" / ".auth" / "cliproxy"
     if alt_dir != auth_dir:
@@ -159,7 +157,7 @@ def main() -> int:
 
     cliproxy_live_models = _fetch_cliproxy_models(cliproxy_port, cliproxy_key)
     if cliproxy_live_models:
-        dated_claude_re = re.compile(r"^(?:[^/]+/)?claude-.*-202[45]\d{4}$", re.IGNORECASE)
+        dated_claude_re = re.compile(r"^(?:[^/]+/)?claude-.*-202\d{5}$", re.IGNORECASE)
         has_nondated_claude = any(
             "claude" in m.lower() and not dated_claude_re.match(m)
             for m in cliproxy_live_models
@@ -201,7 +199,6 @@ def main() -> int:
                     entry["models"] = live_models
         providers.append(entry)
 
-    # Append extra/custom API providers managed via Agentorium Settings UI
     custom_providers_path = REPO_ROOT / "data" / "custom_api_providers.json"
     if custom_providers_path.is_file():
         existing_names = {str(p.get("name", "")).strip() for p in providers}
@@ -313,7 +310,6 @@ def main() -> int:
         if entry.split(",", 1)[0].strip() in enabled_names
     ]
 
-    # Apply user-configured global routing overrides from data/routing_config.json
     claude_app_mode = ""
     routing_cfg_path = REPO_ROOT / "data" / "routing_config.json"
     if routing_cfg_path.is_file():

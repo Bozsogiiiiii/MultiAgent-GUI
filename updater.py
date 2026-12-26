@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""Auto-updater for Agentorium (Python 3.12 stdlib only).
-
-The VERSION file on the GitHub ``main`` branch is the release marker: a higher
-number there means a new update.
-
-Two install modes:
-  * ``git``  - the app folder is a git clone: ``git fetch`` + fast-forward only.
-              Refuses to touch a working tree with local modifications.
-  * ``zip``  - otherwise: download the branch zipball over HTTPS and copy it over
-              the app folder. User data and secrets are never overwritten.
-
-A private repository needs ``GITHUB_UPDATE_TOKEN`` in ``.env`` (zip mode) or
-working git credentials (git mode).
-"""
 
 from __future__ import annotations
 
@@ -48,10 +34,8 @@ DEFAULT_SETTINGS = {"auto_update": True, "interval_hours": 6}
 RESTART_EXIT_CODE = 42
 MAX_ZIP_BYTES = 200 * 1024 * 1024
 
-# Never written by a zip update (user data, secrets, local binaries).
 PROTECTED_TOP = {".git", ".env", ".auth", "data", "bin", "vendor", "build", "dist", "logs"}
 KEEP_IF_EXISTS = {"configs/cliproxy-config.yaml"}
-# Files frozen into Agentorium.exe: changing them requires a rebuild.
 EXE_SOURCES = ("desktop_app.py", "static/icon.ico")
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -77,7 +61,7 @@ def _now() -> str:
 
 
 class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is not None and urllib.request.urlparse(newurl).netloc != urllib.request.urlparse(req.full_url).netloc:
             new.remove_header("Authorization")
@@ -94,7 +78,7 @@ def _github_get(url: str, accept: str) -> bytes:
         with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as resp:
             body = resp.read(MAX_ZIP_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        if exc.code == 401 and token:  # stale token must not block a public repo
+        if exc.code == 401 and token:
             del headers["Authorization"]
             try:
                 with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as resp:
@@ -103,14 +87,14 @@ def _github_get(url: str, accept: str) -> bytes:
                 pass
         if exc.code in (401, 403, 404):
             raise RuntimeError(
-                f"A GitHub elutasította a kérést (HTTP {exc.code}). Privát repó esetén "
-                "GITHUB_UPDATE_TOKEN kell a .env fájlba (csak olvasási jog)."
+                f"GitHub rejected the request (HTTP {exc.code}). For a private repository, "
+                "add GITHUB_UPDATE_TOKEN to the .env file (read-only access)."
             ) from None
-        raise RuntimeError(f"GitHub hiba: HTTP {exc.code}") from None
+        raise RuntimeError(f"GitHub error: HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise RuntimeError(f"Nem érhető el a GitHub: {getattr(exc, 'reason', exc)}") from None
+        raise RuntimeError(f"GitHub is unreachable: {getattr(exc, 'reason', exc)}") from None
     if len(body) > MAX_ZIP_BYTES:
-        raise RuntimeError("A letöltött csomag túl nagy.")
+        raise RuntimeError("The downloaded package is too large.")
     return body
 
 
@@ -132,7 +116,7 @@ def _git(*args: str, timeout: float = 90) -> str:
     )
     if res.returncode != 0:
         lines = (res.stderr or res.stdout or "").strip().splitlines()
-        raise RuntimeError(f"git {args[0]} sikertelen: {lines[-1] if lines else res.returncode}")
+        raise RuntimeError(f"git {args[0]} failed: {lines[-1] if lines else res.returncode}")
     return res.stdout.strip()
 
 
@@ -141,17 +125,16 @@ def install_mode() -> str:
 
 
 def _validate_tree(root: Path) -> None:
-    """Reject a release whose core files are missing or do not compile."""
     for rel in ("server.py", "updater.py", "VERSION", "static/index.html", "static/app.js"):
         if not (root / rel).is_file():
-            raise RuntimeError(f"Hibás frissítés: hiányzik a(z) {rel}")
-    for rel in ("server.py", "updater.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
+            raise RuntimeError(f"Invalid update: {rel} is missing")
+    for rel in ("server.py", "updater.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "onboarding.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
         path = root / rel
         if path.is_file():
             try:
                 compile(path.read_bytes(), rel, "exec")
             except (SyntaxError, ValueError) as exc:
-                raise RuntimeError(f"Hibás frissítés: {rel} nem fordítható ({exc})") from None
+                raise RuntimeError(f"Invalid update: {rel} does not compile ({exc})") from None
 
 
 def _exe_fingerprint() -> list[bytes]:
@@ -166,9 +149,9 @@ def _exe_fingerprint() -> list[bytes]:
 
 def _install_git() -> None:
     if _git("rev-parse", "--abbrev-ref", "HEAD") != BRANCH:
-        raise RuntimeError(f"A git másolat nem a(z) {BRANCH} ágon van — frissíts kézzel.")
+        raise RuntimeError(f"The git checkout is not on the {BRANCH} branch — update manually.")
     if _git("status", "--porcelain", "--untracked-files=no"):
-        raise RuntimeError("Helyi, nem commitolt módosítások vannak — a frissítés nem írja felül őket.")
+        raise RuntimeError("There are uncommitted local changes — the update will not overwrite them.")
     old_head = _git("rev-parse", "HEAD")
     _git("fetch", "--quiet", "origin", BRANCH)
     _git("merge", "--ff-only", f"origin/{BRANCH}")
@@ -180,23 +163,21 @@ def _install_git() -> None:
 
 
 def _extract_zip(archive: Path, staging: Path) -> None:
-    """Extract a GitHub zipball, dropping its top-level folder and unsafe paths."""
     with zipfile.ZipFile(archive) as zf:
         if sum(i.file_size for i in zf.infolist()) > MAX_ZIP_BYTES:
-            raise RuntimeError("A kicsomagolt csomag túl nagy.")
+            raise RuntimeError("The extracted package is too large.")
         for info in zf.infolist():
             parts = PurePosixPath(info.filename.replace("\\", "/")).parts[1:]
             if info.is_dir() or not parts:
                 continue
             if any(p == ".." or ":" in p or p.startswith("/") for p in parts):
-                raise RuntimeError("Hibás frissítés: nem biztonságos útvonal a csomagban.")
+                raise RuntimeError("Invalid update: unsafe path in the package.")
             target = staging.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(zf.read(info))
 
 
 def _apply_staged(staging: Path, backup: Path) -> None:
-    """Copy staged files over the app folder; restore everything on failure."""
     replaced: list[tuple[Path, Path]] = []
     created: list[Path] = []
     try:
@@ -224,7 +205,7 @@ def _apply_staged(staging: Path, backup: Path) -> None:
             shutil.copyfile(saved, dest)
         for dest in created:
             dest.unlink(missing_ok=True)
-        raise RuntimeError(f"A fájlok cseréje nem sikerült, visszaállítva: {exc}") from None
+        raise RuntimeError(f"Replacing the files failed, changes rolled back: {exc}") from None
 
 
 def _install_zip() -> None:
@@ -236,7 +217,7 @@ def _install_zip() -> None:
     try:
         _extract_zip(archive, staging)
     except zipfile.BadZipFile:
-        raise RuntimeError("Sérült letöltés (hibás ZIP).") from None
+        raise RuntimeError("Corrupted download (invalid ZIP).") from None
     _validate_tree(staging)
     _apply_staged(staging, WORK_DIR / "backup")
     shutil.rmtree(staging, ignore_errors=True)
@@ -248,11 +229,10 @@ def _ps_quote(value: str) -> str:
 
 
 def _spawn_restart_helper(rebuild_exe: bool) -> None:
-    """Start a detached PowerShell that waits for us to exit, then relaunches the app."""
     frozen = bool(getattr(sys, "frozen", False))
     argv = [sys.executable, *(sys.argv[1:] if frozen else sys.argv)]
     pids = [os.getpid()]
-    if frozen:  # PyInstaller onefile: the bootloader parent keeps the EXE locked.
+    if frozen:
         pids.append(os.getppid())
 
     lines = [f"$ids = @({','.join(str(p) for p in pids)})"]
@@ -276,7 +256,6 @@ def _spawn_restart_helper(rebuild_exe: bool) -> None:
     helper = WORK_DIR / "restart.ps1"
     helper.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8-sig")
 
-    # Do not leak this PyInstaller instance's temp-dir variables into the new EXE.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper)]
@@ -290,32 +269,28 @@ def _spawn_restart_helper(rebuild_exe: bool) -> None:
     breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
     try:
         subprocess.Popen(cmd, creationflags=NO_WINDOW | breakaway, **kwargs)
-    except OSError:  # the surrounding job object forbids breakaway
+    except OSError:
         subprocess.Popen(cmd, creationflags=NO_WINDOW, **kwargs)
 
 
 class UpdateManager:
-    """Checks for, installs and schedules updates."""
-
     def __init__(self) -> None:
-        self._lock = threading.Lock()  # guards status + settings
-        self._work = threading.Lock()  # one check/install at a time
+        self._lock = threading.Lock()
+        self._work = threading.Lock()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._busy_check: Callable[[], bool] = lambda: False
         self._server_shutdown: Callable[[], None] | None = None
         self.exit_code = 0
-        # The version this process is running; VERSION on disk may move ahead.
         self.current_version = read_local_version()
         self.status: dict[str, Any] = {
-            "state": "idle",  # idle|checking|available|installing|restarting|error
+            "state": "idle",
             "latest_version": "",
             "update_available": False,
             "last_checked": "",
             "message": "",
         }
 
-    # ---------- settings ----------
     def settings(self) -> dict[str, Any]:
         data = dict(DEFAULT_SETTINGS)
         try:
@@ -359,7 +334,6 @@ class UpdateManager:
         if changes.get("message"):
             (applog.error if changes.get("state") == "error" else applog.info)("update", changes["message"])
 
-    # ---------- check / install ----------
     def check(self) -> dict[str, Any]:
         if not self._work.acquire(blocking=False):
             return self.payload()
@@ -370,7 +344,7 @@ class UpdateManager:
         return self.payload()
 
     def _check_locked(self) -> bool:
-        self._set(state="checking", message="Frissítés keresése…")
+        self._set(state="checking", message="Checking for updates…")
         try:
             if install_mode() == "git":
                 _git("fetch", "--quiet", "origin", BRANCH)
@@ -379,7 +353,7 @@ class UpdateManager:
                 raw = _github_get(f"{API_ROOT}/contents/VERSION?ref={BRANCH}", "application/vnd.github.raw+json")
                 latest = raw.decode("utf-8", errors="replace").strip()
             if not VERSION_RE.match(latest):
-                raise RuntimeError("A távoli VERSION fájl hibás.")
+                raise RuntimeError("The remote VERSION file is invalid.")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             self._set(state="error", message=str(exc), last_checked=_now())
             return False
@@ -389,12 +363,11 @@ class UpdateManager:
             latest_version=latest,
             update_available=newer,
             last_checked=_now(),
-            message=f"Új verzió érhető el: v{latest}" if newer else "A legfrissebb verziót használod.",
+            message=f"New version available: v{latest}" if newer else "You are using the latest version.",
         )
         return newer
 
     def install(self) -> dict[str, Any]:
-        """Check, install and restart. Safe to call from a request thread."""
         if not self._work.acquire(blocking=False):
             return self.payload()
         restarting = False
@@ -402,7 +375,7 @@ class UpdateManager:
             if not self._check_locked():
                 return self.payload()
             latest = self.status["latest_version"]
-            self._set(state="installing", message=f"v{latest} letöltése és telepítése…")
+            self._set(state="installing", message=f"Downloading and installing v{latest}…")
             before = _exe_fingerprint()
             try:
                 if install_mode() == "git":
@@ -410,17 +383,16 @@ class UpdateManager:
                 else:
                     _install_zip()
                 if version_key(read_local_version()) < version_key(latest):
-                    raise RuntimeError("A letöltött csomag régebbi a vártnál.")
+                    raise RuntimeError("The downloaded package is older than expected.")
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 self._set(state="error", message=str(exc))
                 return self.payload()
             rebuild = before != _exe_fingerprint() and any((BASE_DIR / name).is_file() for name in ("Agentorium.exe", "Claude" "MissionControl.exe"))
-            self._set(state="restarting", message=f"v{latest} telepítve, újraindítás…", update_available=False)
+            self._set(state="restarting", message=f"v{latest} installed, restarting…", update_available=False)
             restarting = True
             threading.Timer(1.5, self._restart, args=(rebuild,)).start()
             return self.payload()
         finally:
-            # Stay locked while a restart is pending.
             if not restarting:
                 self._work.release()
 
@@ -429,7 +401,6 @@ class UpdateManager:
             webview = sys.modules.get("webview")
             windows = list(getattr(webview, "windows", None) or [])
             if windows:
-                # Desktop app: closing the window runs the normal service shutdown.
                 _spawn_restart_helper(rebuild_exe)
                 for window in windows:
                     window.destroy()
@@ -439,12 +410,11 @@ class UpdateManager:
                 _spawn_restart_helper(rebuild_exe)
             if self._server_shutdown:
                 self._server_shutdown()
-        except Exception as exc:  # keep the running app usable
+        except Exception as exc:
             self.exit_code = 0
-            self._set(state="error", message=f"Telepítve, de indítsd újra kézzel: {exc}")
+            self._set(state="error", message=f"Installed, but restart manually: {exc}")
             self._work.release()
 
-    # ---------- background loop ----------
     def start(self, busy_check: Callable[[], bool], server_shutdown: Callable[[], None]) -> None:
         self._busy_check = busy_check
         self._server_shutdown = server_shutdown
@@ -454,7 +424,7 @@ class UpdateManager:
         self._thread.start()
 
     def _loop(self) -> None:
-        time.sleep(4)  # let the app finish booting
+        time.sleep(4)
         next_run = 0.0
         startup = True
         while True:
@@ -462,7 +432,7 @@ class UpdateManager:
                 delay = self.settings()["interval_hours"] * 3600
                 try:
                     if not self._auto_cycle(startup):
-                        delay = 600  # deferred while agents work: retry soon
+                        delay = 600
                 except Exception as exc:
                     self._set(state="error", message=str(exc))
                 startup = False
@@ -471,7 +441,6 @@ class UpdateManager:
             self._wake.clear()
 
     def _auto_cycle(self, startup: bool) -> bool:
-        """Return False when an install was postponed."""
         self.check()
         with self._lock:
             newer = self.status["update_available"]
@@ -480,7 +449,7 @@ class UpdateManager:
         if not newer or not cfg["auto_update"]:
             return True
         if not startup and self._busy_check():
-            self._set(message=f"v{latest} elérhető — a telepítés vár, amíg az agentek dolgoznak.")
+            self._set(message=f"v{latest} is available — installation is waiting while agents are working.")
             return False
         self.install()
         return True

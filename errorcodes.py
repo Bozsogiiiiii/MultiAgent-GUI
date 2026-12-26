@@ -1,40 +1,38 @@
 #!/usr/bin/env python3
-"""Turn raw model/provider errors into a code and a plain Hungarian explanation."""
 
 from __future__ import annotations
 
 import re
 
-# (code, pattern, title, explanation). First match wins, so specific rules come first.
 _RULES: tuple[tuple[str, str, str, str], ...] = (
     ("MC-LIMIT", r"usage limit|hit your (?:\w+ )?limit|(?:5.?hour|weekly|daily|monthly) limit|limit reached|insufficient_quota|quota (?:exceeded|exhausted)|exceeded your (?:current )?quota|RESOURCE_EXHAUSTED",
-     "Elfogyott a kereted", "Ennél a fióknál vagy szolgáltatónál elérted a használati limitet. Várd meg a keret megújulását, vagy válts másik fiókra/modellre (Beállítások → Routing)."),
+     "Usage limit reached", "You have hit the usage limit for this account or provider. Wait for the limit to reset, or switch to another account or model (Settings → Routing)."),
     ("HTTP 402", r"\b402\b|payment required|insufficient (?:credit|balance|funds)|credit balance is too low",
-     "Nincs elég egyenleg", "A szolgáltatónál elfogyott a kredit. Töltsd fel az egyenleget, vagy válassz másik modellt."),
+     "Not enough credit", "You are out of credit at this provider. Top up your balance, or choose another model."),
     ("HTTP 429", r"\b429\b|rate.?limit|too many requests",
-     "Túl sok kérés", "Rövid idő alatt túl sok kérés ment ki. Várj egy-két percet, majd próbáld újra."),
+     "Too many requests", "Too many requests were sent in a short time. Wait a minute or two, then try again."),
     ("HTTP 401", r"\b401\b|unauthorized|authentication_error|invalid (?:x-)?api.?key|token (?:has )?expired|please run /login",
-     "Sikertelen azonosítás", "Az API kulcs hibás vagy lejárt a bejelentkezés. Ellenőrizd a kulcsot, vagy jelentkezz be újra (Beállítások → Accounts / API)."),
+     "Authentication failed", "The API key is wrong or your sign-in has expired. Check the key, or sign in again (Settings → Accounts / API)."),
     ("HTTP 403", r"\b403\b|forbidden|permission_error",
-     "Nincs jogosultság", "A fiókodnak nincs hozzáférése ehhez a modellhez vagy szolgáltatáshoz."),
+     "Access denied", "Your account does not have access to this model or service."),
     ("MC-CONTEXT", r"\b413\b|context.?length|prompt is too long|request_too_large|maximum context|too many tokens",
-     "Túl hosszú a beszélgetés", "A kérés nem fér bele a modell kontextusába. Indíts új beszélgetést, küldj rövidebb szöveget, vagy válassz nagyobb kontextusú modellt."),
+     "Conversation too long", "The request does not fit in the model's context. Start a new conversation, send shorter text, or choose a model with a larger context."),
     ("HTTP 404", r"\b404\b|not_found_error|model.{0,40}(?:not found|does not exist|not supported)",
-     "A modell nem található", "A kiválasztott modell nem létezik vagy már nem elérhető ennél a szolgáltatónál. Válassz másikat."),
+     "Model not found", "The selected model does not exist or is no longer available from this provider. Choose another one."),
     ("HTTP 529", r"\b529\b|overloaded",
-     "Túlterhelt szolgáltató", "A szolgáltató szerverei most leterheltek. Próbáld újra pár perc múlva."),
+     "Provider overloaded", "The provider's servers are busy right now. Try again in a few minutes."),
     ("HTTP 500", r"\b500\b|internal server error|api_error",
-     "Szolgáltatói hiba", "A szolgáltatónál belső hiba történt. Ez nem a te géped hibája; próbáld újra."),
+     "Provider error", "The provider had an internal error. The problem is not on your computer; try again."),
     ("HTTP 502/503", r"\b50[23]\b|bad gateway|service unavailable",
-     "A szolgáltatás nem elérhető", "A szolgáltató vagy a router átmenetileg nem válaszol. Próbáld újra később."),
+     "Service unavailable", "The provider or the router is temporarily not responding. Try again later."),
     ("MC-TIMEOUT", r"\b504\b|timed? ?out|ETIMEDOUT",
-     "Időtúllépés", "A modell nem válaszolt időben. Próbáld újra, vagy válassz gyorsabb modellt."),
+     "Request timed out", "The model did not answer in time. Try again, or choose a faster model."),
     ("MC-NETWORK", r"ECONNREFUSED|ECONNRESET|ENOTFOUND|connection (?:error|refused|reset)|fetch failed|unable to connect|getaddrinfo",
-     "Nincs kapcsolat", "Nem sikerült elérni a szolgáltatót vagy a helyi routert (CCR). Ellenőrizd az internetet, és indítsd újra az appot."),
+     "No connection", "Could not reach the provider or the local router (CCR). Check your internet connection and restart the app."),
     ("MC-CLI", r"Failed to launch Claude CLI|CLI not found",
-     "A Claude CLI nem indul", "A Claude Code parancssori program hiányzik vagy nem indítható. Telepítsd újra."),
+     "Claude CLI will not start", "The Claude Code command-line program is missing or cannot be started. Reinstall it."),
     ("HTTP 400", r"\b400\b|invalid_request_error|bad request",
-     "Hibás kérés", "A szolgáltató nem fogadta el a kérést — gyakran nem támogatott funkció ennél a modellnél. Próbálj másik modellt."),
+     "Bad request", "The provider rejected the request, often because this model does not support a feature. Try another model."),
 )
 
 _COMPILED = tuple((code, re.compile(rx, re.IGNORECASE), title, text) for code, rx, title, text in _RULES)
@@ -46,6 +44,6 @@ def classify(message: str) -> dict[str, str]:
             return {"code": code, "title": title, "text": text}
     return {
         "code": "MC-UNKNOWN",
-        "title": "Ismeretlen hiba",
-        "text": "Ezt a hibát még nem ismerjük. A „Hiba jelentése” gombbal küldd el a fejlesztőnek.",
+        "title": "Unknown error",
+        "text": "This error is not recognized yet. Send it to the developer with the \"Report error\" button.",
     }
