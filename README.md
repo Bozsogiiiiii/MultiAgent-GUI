@@ -15,6 +15,7 @@
 </p>
 
 <p>
+  <a href="#-előnézet">Előnézet</a> ·
   <a href="#-fő-funkciók">Fő funkciók</a> ·
   <a href="#-architektúra">Architektúra</a> ·
   <a href="#-gyorsindítás">Gyorsindítás</a> ·
@@ -24,6 +25,43 @@
 </p>
 
 </div>
+
+---
+
+## 📸 Előnézet
+
+<p align="center">
+  <img src="docs/screenshots/mission-control-normal.png" alt="Claude Mission Control — Normal Mode (Agent Hierarchiafa, Provider Pool, Live Chat)" width="100%" />
+  <br/>
+  <sub><b>Normal Mode:</b> SVG hierarchiafa, 12-kapszulás Provider Pool, élő MCP <code>deploy_team</code> beszélgetés és Activity Feed</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/office-2d.png" alt="Office 2D — Izometrikus Pixel Office" width="100%" />
+      <br/>
+      <sub><b>Office 2D (Pixel Office)</b> — Animált izometrikus iroda &amp; 12-LED Pool állvány</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/settings-accounts.png" alt="Beállítások — OAuth Fiókok és Kvótamérők" width="100%" />
+      <br/>
+      <sub><b>Beállítások — Accounts</b> — Több Claude/Codex OAuth fiók, 5h/7d kvótamérőkkel</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/settings-api.png" alt="Beállítások — API Szolgáltatók és Árazási Jelvények" width="100%" />
+      <br/>
+      <sub><b>Beállítások — API &amp; Árazás</b> — <i>Ingyenes / Fizetős</i> jelvények &amp; élő keretek</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/settings-routing.png" alt="Beállítások — Routing, Fallback és Claude Mód" width="100%" />
+      <br/>
+      <sub><b>Routing &amp; Modellek</b> — <i>Eredeti Claude ↔ CCR 3P</i> váltó &amp; 3 szintű fallback</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
