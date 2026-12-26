@@ -1,6 +1,0 @@
-* text=auto
-*.bat text eol=crlf
-*.ico binary
-*.png binary
-static/vendor/** linguist-vendored
-docs/html/** linguist-generated

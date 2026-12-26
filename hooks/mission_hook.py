@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Claude Code Hook Bridge for Agentorium (Python 3.12 stdlib only).
-
-Reads a Claude Code hook event JSON payload from stdin, posts it to the local
-Agentorium server (default http://127.0.0.1:8787), and for
-PermissionRequest events long-polls until the user clicks Approve or Deny in
-the UI. Always exits 0 on server offline / timeout so Claude Code falls back
-to its normal terminal behavior without interruption.
-"""
 
 from __future__ import annotations
 
@@ -107,7 +99,6 @@ def main() -> int:
 
     resp = _http_post_json(f"{base_url}/api/hook", payload, timeout=POST_TIMEOUT_SECONDS)
     if not resp:
-        # Server offline or unreachable — never disrupt Claude Code
         return 0
 
     if event_name == "PermissionRequest":
@@ -151,5 +142,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception:
-        # Fail-open safety: hook must never crash Claude Code
         raise SystemExit(0)

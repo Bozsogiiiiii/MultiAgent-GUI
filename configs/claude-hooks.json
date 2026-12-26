@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
@@ -78,7 +78,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 130
           }
         ]
@@ -90,7 +90,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/Bozsogany/Desktop/Multi-AgentUI/hooks/mission_hook.py\"",
+            "command": "python \"{{REPO_ROOT}}/hooks/mission_hook.py\"",
             "timeout": 10
           }
         ]
