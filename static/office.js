@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  // Virtual crisp pixel canvas geometry (2:1 isometric diorama)
+  const tr = (key, params) => window.I18N.t(key, params);
+  const trOr = (key, fallback) => (window.I18N.has(key) ? tr(key) : fallback);
+
   const VW = 560;
   const VH = 324;
   const TW = 32;
@@ -27,7 +29,6 @@
     "claude_cli",
   ];
 
-  // Desk slots: Slot 0 is Executive Lead (PM), Slots 1-8 are subagent desks (2 isometric rows of 4)
   const DESK_SLOTS = [
     { gx: 4.9, gy: 2.2, isLead: true, label: "LEAD" },
     { gx: 2.5, gy: 5.4, isLead: false, label: "A1" },
@@ -40,17 +41,16 @@
     { gx: 9.4, gy: 8.4, isLead: false, label: "B4" },
   ];
 
-  // Curated pixel character looks
   const SHIRT_PALETTE = [
-    "#38bdf8", // sky
-    "#a78bfa", // violet
-    "#34d399", // emerald
-    "#fb923c", // orange
-    "#f472b6", // rose
-    "#2dd4bf", // teal
-    "#facc15", // amber
-    "#818cf8", // indigo
-    "#4ade80", // lime
+    "#38bdf8",
+    "#a78bfa",
+    "#34d399",
+    "#fb923c",
+    "#f472b6",
+    "#2dd4bf",
+    "#facc15",
+    "#818cf8",
+    "#4ade80",
   ];
   const HAIR_PALETTE = [
     "#2b1e16",
@@ -62,7 +62,6 @@
   ];
   const SKIN_PALETTE = ["#f2c9a5", "#e3b18a", "#c88d65", "#f6d7bd", "#9f6b47"];
 
-  // Application state
   const state = {
     projectDir: "",
     demoRunning: false,
@@ -71,19 +70,17 @@
     activities: [],
     pool: {},
     selectedAgentId: null,
-    hoveredTarget: null, // { type: 'desk'|'server'|'whiteboard', id?, slotIndex? }
-    conn: "connecting", // 'online' | 'connecting' | 'offline'
+    hoveredTarget: null,
+    conn: "connecting",
   };
 
-  // Visual state
   const particles = [];
   const ambientDust = [];
   const steamPuffs = [];
-  const deskFlashes = new Map(); // agentId -> { color, alpha, radius }
-  const slotAssignments = new Map(); // agentId -> slotIndex
+  const deskFlashes = new Map();
+  const slotAssignments = new Map();
   let overflowCount = 0;
 
-  // Rendering canvases
   const displayCanvas = document.getElementById("officeCanvas");
   const displayCtx = displayCanvas.getContext("2d", { alpha: false });
   const bufCanvas = document.createElement("canvas");
@@ -92,10 +89,8 @@
   const ctx = bufCanvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
 
-  // Current blit transform (for accurate pointer hit-testing)
   const viewRect = { x: 0, y: 0, w: VW, h: VH, scale: 1 };
 
-  // DOM refs
   const connPill = document.getElementById("connPill");
   const connText = document.getElementById("connText");
   const statRunning = document.getElementById("statRunning");
@@ -127,16 +122,13 @@
   const inspSend = document.getElementById("inspSend");
   const inspFeedback = document.getElementById("inspFeedback");
 
-  // Show HQ link only when opened standalone (not embedded in Agentorium iframe)
   try {
     if (window.self === window.top) {
       hqLink.style.display = "inline-flex";
     }
   } catch {
-    // cross-origin iframe, leave hidden
   }
 
-  // Deterministic tiny stars outside the diorama
   const bgStars = [];
   for (let i = 0; i < 42; i++) {
     bgStars.push({
@@ -147,7 +139,6 @@
     });
   }
 
-  // Initialize ambient floating dust motes near the window moonlight beam
   for (let i = 0; i < 18; i++) {
     ambientDust.push({
       x: 130 + Math.random() * 170,
@@ -159,7 +150,6 @@
     });
   }
 
-  // Helper: HTML escaping (XSS-safe for all HUD overlays)
   function escapeHtml(value) {
     return String(value ?? "")
       .replace(/&/g, "&amp;")
@@ -227,16 +217,12 @@
     const p011 = iso(gx, gy + d, gz + h);
     const p111 = iso(gx + w, gy + d, gz + h);
 
-    // Left (SW) face
     drawPoly([p010, p110, p111, p011], leftCol, outline);
-    // Right (SE) face
     drawPoly([p100, p110, p111, p101], rightCol, outline);
-    // Top face
     drawPoly([p001, p101, p111, p011], topCol, outline);
     return { p000, p100, p010, p110, p001, p101, p011, p111 };
   }
 
-  // Deterministic character appearance (curated for known demo roles)
   function getCharacterLook(agent) {
     const key = `${agent.id || ""}|${agent.name || ""}|${agent.role || ""}`;
     const h = hashStr(key);
@@ -244,9 +230,9 @@
 
     let shirt = SHIRT_PALETTE[h % SHIRT_PALETTE.length];
     let hair = HAIR_PALETTE[(h >>> 4) % HAIR_PALETTE.length];
-    let hairStyle = (h >>> 8) % 5; // 0 crop, 1 spiky, 2 bob, 3 puff, 4 beanie
+    let hairStyle = (h >>> 8) % 5;
     let skin = SKIN_PALETTE[(h >>> 12) % SKIN_PALETTE.length];
-    let accessory = null; // 'glasses' | 'headphones' | 'tie' | 'headset'
+    let accessory = null;
 
     if (agent.parent_id === null || lower.includes("project manager") || lower.includes("lead")) {
       shirt = "#3b82f6";
@@ -274,7 +260,6 @@
     return { shirt, hair, hairStyle, skin, accessory, seed: h };
   }
 
-  // Map agents to the 9 isometric desks (Lead at slot 0, subagents at slots 1..8)
   function recomputeSlots() {
     slotAssignments.clear();
     const used = new Set();
@@ -335,7 +320,6 @@
     return agent.status || "Waiting";
   }
 
-  // Particle bursts
   function spawnBurst(gx, gy, gz, color, count = 12, speed = 26) {
     const p = iso(gx, gy, gz);
     for (let i = 0; i < count; i++) {
@@ -367,7 +351,6 @@
     triggerDeskFlash(agentId, color);
   }
 
-  // Responsive canvas sizing with crisp nearest-neighbor scaling
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, window.innerWidth);
@@ -380,7 +363,6 @@
     const availTop = 44;
     const availH = Math.max(120, h - availTop - 10);
     const rawScale = Math.min(w / VW, availH / VH);
-    // Prefer crisp integer scaling when space allows, otherwise clean fit
     const scale = rawScale >= 2 ? Math.floor(rawScale * 2) / 2 : rawScale;
     const drawW = Math.round(VW * scale);
     const drawH = Math.round(VH * scale);
@@ -399,12 +381,10 @@
     };
   }
 
-  // Draw backdrop & floating stars
   function drawBackdrop(t) {
     ctx.fillStyle = "#080c18";
     ctx.fillRect(0, 0, VW, VH);
 
-    // Subtle vertical studio sky band behind the diorama
     const grad = ctx.createLinearGradient(0, 0, 0, VH);
     grad.addColorStop(0, "#0b1224");
     grad.addColorStop(0.55, "#0d1426");
@@ -420,9 +400,7 @@
     ctx.globalAlpha = 1;
   }
 
-  // Draw cutaway room floor slab, warm oak tiles, slate utility strip & executive rug
   function drawFloor() {
-    // Soft ambient shadow under the floating diorama slab
     drawPoly(
       [
         { x: iso(0, GRID).x, y: iso(0, GRID).y + SLAB_H + 8 },
@@ -433,7 +411,6 @@
       "rgba(0, 0, 0, 0.45)"
     );
 
-    // Floor slab side edges (cutaway diorama base)
     const fLeft = iso(0, GRID);
     const fBot = iso(GRID, GRID);
     const fRight = iso(GRID, 0);
@@ -448,7 +425,6 @@
       "#0a0e18"
     );
 
-    // Accent strip along slab lip
     ctx.strokeStyle = "#2b3a5c";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -457,17 +433,15 @@
     ctx.lineTo(fRight.x, fRight.y + 2);
     ctx.stroke();
 
-    // Floor tiles
     for (let gy = 0; gy < GRID; gy++) {
       for (let gx = 0; gx < GRID; gx++) {
         const isSlateZone =
-          (gx >= 8 && gy <= 2) || // server rack corner
-          (gx <= 1 && gy >= 6);   // coffee/watercooler strip
+          (gx >= 8 && gy <= 2) ||
+          (gx <= 1 && gy >= 6);
         let col;
         if (isSlateZone) {
           col = (gx + gy) % 2 === 0 ? "#242c3f" : "#1f2738";
         } else {
-          // Warm dark oak plank checkerboard
           const v = (gx * 3 + gy * 7) % 4;
           col = v === 0 ? "#3c2f27" : v === 1 ? "#372b24" : v === 2 ? "#403229" : "#342821";
         }
@@ -475,7 +449,6 @@
       }
     }
 
-    // Subtle floor data-bus conduit lines connecting server rack to work area
     ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
     ctx.lineWidth = 1;
     const c0 = iso(9.2, 1.5);
@@ -492,13 +465,11 @@
     ctx.lineTo(c3.x, c3.y);
     ctx.stroke();
 
-    // Executive area rug under the Lead / PM desk
     drawTileDiamond(3.4, 1.2, 3.0, 2.2, "#24304d", "#3c4f7a");
     drawTileDiamond(3.65, 1.45, 2.5, 1.7, "#2c3a5c", "#d97706");
     drawTileDiamond(3.9, 1.7, 2.0, 1.2, "#25314f");
   }
 
-  // Draw isometric back walls with wainscot, trim, night window, neon sign, clock & live whiteboard
   function drawWalls(t) {
     const cTop0 = iso(0, 0, WALL_H);
     const cTopL = iso(0, GRID, WALL_H);
@@ -507,12 +478,9 @@
     const cBotL = iso(0, GRID, 0);
     const cBotR = iso(GRID, 0, 0);
 
-    // Left wall (gx = 0, along gy)
     drawPoly([cBotL, cBot0, cTop0, cTopL], "#1c2538", "#0e1422");
-    // Right wall (gy = 0, along gx)
     drawPoly([cBot0, cBotR, cTopR, cTop0], "#161d2e", "#0e1422");
 
-    // Wall thickness coping caps on top
     drawPoly(
       [cTopL, cTop0, { x: cTop0.x, y: cTop0.y - 4 }, { x: cTopL.x - 3, y: cTopL.y - 4 }],
       "#2d3b58",
@@ -524,7 +492,6 @@
       "#111827"
     );
 
-    // Wainscoting & baseboard trim
     const wlBot = iso(0, GRID, 18);
     const wlTop = iso(0, 0, 18);
     drawPoly([cBotL, cBot0, wlTop, wlBot], "#161e30");
@@ -537,7 +504,6 @@
     ctx.lineTo(iso(GRID, 0, 18).x, iso(GRID, 0, 18).y);
     ctx.stroke();
 
-    // Baseboard dark edge
     ctx.strokeStyle = "#0b101b";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -547,7 +513,6 @@
     ctx.stroke();
     ctx.lineWidth = 1;
 
-    // Corner pillar vertical seam
     ctx.strokeStyle = "#0f1523";
     ctx.beginPath();
     ctx.moveTo(cBot0.x, cBot0.y);
@@ -567,7 +532,6 @@
     const p3 = iso(0, 5.5, 22);
     const p4 = iso(0, 1.5, 22);
 
-    // Outer dark frame
     drawPoly(
       [
         iso(0, 1.35, 58),
@@ -579,7 +543,6 @@
       "#3b4f78"
     );
 
-    // Clip to glass parallelogram for night city skyline
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
@@ -589,7 +552,6 @@
     ctx.closePath();
     ctx.clip();
 
-    // Night sky gradient
     const sky = ctx.createLinearGradient(p2.x, p1.y, p1.x, p4.y);
     sky.addColorStop(0, "#0b1330");
     sky.addColorStop(0.55, "#172554");
@@ -597,12 +559,10 @@
     ctx.fillStyle = sky;
     ctx.fillRect(p2.x - 4, p1.y - 4, p1.x - p2.x + 8, p3.y - p1.y + 8);
 
-    // Crescent moon
     const moon = iso(0, 2.3, 47);
     pxRect(moon.x, moon.y, 6, 6, "#fef08a");
     pxRect(moon.x + 2, moon.y + 1, 4, 4, "#101b3f");
 
-    // Twinkling stars inside window
     for (let i = 0; i < 12; i++) {
       const sy = 2.0 + ((i * 0.37) % 3.1);
       const sz = 42 + ((i * 7) % 13);
@@ -612,7 +572,6 @@
       }
     }
 
-    // Pixel skyscraper silhouettes along the window
     const buildings = [
       { y: 1.5, w: 0.65, h: 16, col: "#0c152d" },
       { y: 2.1, w: 0.8, h: 24, col: "#0a1126" },
@@ -631,7 +590,6 @@
       ];
       drawPoly(bp, b.col);
 
-      // Tiny lit skyscraper windows
       for (let row = 0; row < 4; row++) {
         for (let col = 0; col < 2; col++) {
           const on = (bi * 7 + row * 3 + col * 5) % 3 !== 0;
@@ -651,13 +609,11 @@
       }
     }
 
-    // Subtle moving aviation beacon above tallest tower
     const beaconX = p2.x + ((t * 9) % Math.max(10, p1.x - p2.x + 12));
     if (Math.sin(t * 5) > 0.1) {
       pxRect(beaconX, p1.y + 12, 2, 1, "#f87171");
     }
 
-    // Subtle glass reflection diagonal
     ctx.strokeStyle = "rgba(186, 230, 253, 0.12)";
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -668,7 +624,6 @@
 
     ctx.restore();
 
-    // Window mullions & sill
     const mTop = iso(0, 3.5, 56);
     const mBot = iso(0, 3.5, 22);
     ctx.strokeStyle = "#334155";
@@ -681,7 +636,6 @@
     ctx.stroke();
     ctx.lineWidth = 1;
 
-    // Window sill ledge protruding slightly inward
     drawIsoBox(0, 1.35, 19, 0.25, 4.3, 2, "#3b4f78", "#1e293b", "#0f172a");
   }
 
@@ -694,7 +648,6 @@
   }
 
   function drawNeonSign(t) {
-    // Cozy glowing pixel sign on left wall above coffee station
     const sTop = iso(0, 6.7, 50);
     const sBot = iso(0, 8.6, 50);
     const sBotL = iso(0, 8.6, 36);
@@ -705,7 +658,6 @@
     const mid = iso(0, 7.65, 43);
     ctx.save();
     ctx.globalAlpha = glow;
-    // Tiny cyan neon `</>` glyphs
     pxRect(mid.x - 5, mid.y - 2, 2, 1, "#38bdf8");
     pxRect(mid.x - 7, mid.y, 2, 1, "#38bdf8");
     pxRect(mid.x - 5, mid.y + 2, 2, 1, "#38bdf8");
@@ -717,14 +669,12 @@
   }
 
   function drawWhiteboard() {
-    // Right wall (gy = 0), spanning gx = 1.6 .. 6.2, gz = 26 .. 58
     const p1 = iso(1.6, 0, 58);
     const p2 = iso(6.2, 0, 58);
     const p3 = iso(6.2, 0, 26);
     const p4 = iso(1.6, 0, 26);
 
     const isHover = state.hoveredTarget?.type === "whiteboard";
-    // Frame
     drawPoly(
       [
         iso(1.48, 0, 59.5),
@@ -735,13 +685,10 @@
       "#334155",
       isHover ? "#38bdf8" : "#64748b"
     );
-    // Board surface
     drawPoly([p1, p2, p3, p4], "#dce5f2", "#94a3b8");
 
-    // Marker tray
     drawIsoBox(1.8, 0, 23.5, 4.1, 0.25, 1.5, "#64748b", "#334155", "#1e293b");
 
-    // Dynamic miniature whiteboard content mapped onto isometric wall coordinates
     const projName = (state.projectDir || "Multi-AgentUI")
       .replace(/\\/g, "/")
       .split("/")
@@ -758,7 +705,6 @@
     ctx.closePath();
     ctx.clip();
 
-    // Header text skewed gently along right-wall slope (dy/dx = +0.5)
     ctx.save();
     ctx.translate(p1.x + 4, p1.y + 8);
     ctx.transform(1, 0.5, 0, 1, 0, 0);
@@ -766,12 +712,10 @@
     ctx.font = "bold 7px monospace";
     ctx.fillText(shortProj, 0, 0);
 
-    // Status bars for live agent counts
     const counts = getCounts();
     ctx.fillStyle = "#0f172a";
     ctx.fillRect(0, 4, 58, 1);
 
-    // Mini architecture node diagram (PM -> 4 subagents)
     ctx.fillStyle = "#2563eb";
     ctx.fillRect(24, 8, 10, 5);
     ctx.strokeStyle = "#475569";
@@ -793,7 +737,6 @@
       ctx.fillRect(2 + i * 15, 19, 8, 4);
     }
 
-    // Bottom live count readout dots
     ctx.fillStyle = "#10b981";
     ctx.fillRect(0, 26, 4, 4);
     ctx.fillStyle = "#0f172a";
@@ -816,7 +759,6 @@
 
   function drawWallClock() {
     const c = iso(7.35, 0, 48);
-    // Isometric oval-ish pixel clock
     drawPoly(
       [
         { x: c.x - 5, y: c.y - 6 },
@@ -853,16 +795,11 @@
     ctx.stroke();
   }
 
-  // Potted Pixel Plant
   function drawPlant(gx, gy, scale = 1) {
     const p = iso(gx, gy, 0);
-    // Floor shadow
     drawTileDiamond(gx - 0.25, gy - 0.25, 0.7, 0.7, "rgba(0,0,0,0.28)");
-    // Terracotta pot
     drawIsoBox(gx - 0.18, gy - 0.18, 0, 0.45 * scale, 0.45 * scale, 9 * scale, "#9a5b3c", "#7c452b", "#5c321e");
-    // Soil
     drawTileDiamond(gx - 0.12, gy - 0.12, 0.33 * scale, 0.33 * scale, "#3a2417");
-    // Pixel leaves cluster
     const lx = p.x;
     const ly = p.y - Math.round(11 * scale);
     const s = Math.max(1, Math.round(scale));
@@ -874,23 +811,16 @@
     pxRect(lx + 1 * s, ly - 7 * s, 2 * s, 2 * s, "#86efac");
   }
 
-  // Coffee Station + animated steam
   function drawCoffeeStation(gx, gy, t) {
-    // Counter cabinet
     drawIsoBox(gx, gy, 0, 0.85, 1.4, 14, "#4b382e", "#2d2420", "#1f1916", "#111014");
-    // Countertop rim
     drawIsoBox(gx - 0.04, gy - 0.04, 14, 0.92, 1.48, 2, "#64748b", "#334155", "#1e293b");
-    // Espresso machine body
     drawIsoBox(gx + 0.15, gy + 0.25, 16, 0.5, 0.55, 11, "#94a3b8", "#334155", "#0f172a");
-    // Glowing power LED
     const mp = iso(gx + 0.65, gy + 0.45, 22);
     pxRect(mp.x - 1, mp.y, 2, 2, Math.sin(t * 2) > 0 ? "#34d399" : "#f59e0b");
-    // Tiny ceramic coffee mugs
     const mug = iso(gx + 0.4, gy + 1.0, 16);
     pxRect(mug.x - 2, mug.y - 3, 4, 4, "#e2e8f0");
     pxRect(mug.x - 1, mug.y - 3, 2, 1, "#78350f");
 
-    // Emit gentle steam puffs
     if (Math.random() < 0.12 && steamPuffs.length < 14) {
       steamPuffs.push({
         x: mug.x + (Math.random() - 0.5) * 3,
@@ -902,26 +832,19 @@
     }
   }
 
-  // Watercooler with blue jug & occasional bubble
   function drawWatercooler(gx, gy, t) {
-    // Base unit
     drawIsoBox(gx, gy, 0, 0.62, 0.62, 16, "#e2e8f0", "#cbd5e1", "#94a3b8", "#334155");
-    // Dispenser recess
     const sp = iso(gx + 0.62, gy + 0.32, 10);
     pxRect(sp.x - 2, sp.y - 2, 3, 4, "#1e293b");
     pxRect(sp.x - 2, sp.y - 2, 1, 1, "#38bdf8");
     pxRect(sp.x, sp.y - 2, 1, 1, "#f87171");
-    // Translucent water jug on top
     drawIsoBox(gx + 0.08, gy + 0.08, 16, 0.46, 0.46, 11, "#7dd3fc", "#38bdf8", "#0284c7", "#0369a1");
-    // Rising pixel bubble inside jug
     const bub = iso(gx + 0.32, gy + 0.32, 17 + ((t * 7) % 9));
     pxRect(bub.x, bub.y, 1, 1, "#e0f2fe");
   }
 
-  // Live Server Rack whose 6 LEDs reflect /api/pool
   function drawServerRack(gx, gy, t) {
     const isHover = state.hoveredTarget?.type === "server";
-    // Floor subtle glow from rack
     const anyOnline = POOL_KEYS.some((k) => state.pool?.[k]?.status === "online");
     drawTileDiamond(
       gx - 0.3,
@@ -931,7 +854,6 @@
       anyOnline ? "rgba(52, 211, 153, 0.12)" : "rgba(56, 189, 248, 0.08)"
     );
 
-    // Tall cabinet
     drawIsoBox(
       gx,
       gy,
@@ -945,24 +867,20 @@
       isHover ? "#38bdf8" : "#090d16"
     );
 
-    // Top fan grill
     drawTileDiamond(gx + 0.15, gy + 0.15, 0.85, 0.65, "#111827", "#334155");
 
-    // Front glass panel (facing SW, constant gy+0.95)
     const p1 = iso(gx + 0.1, gy + 0.95, 42);
     const p2 = iso(gx + 1.05, gy + 0.95, 42);
     const p3 = iso(gx + 1.05, gy + 0.95, 4);
     const p4 = iso(gx + 0.1, gy + 0.95, 4);
     drawPoly([p1, p2, p3, p4], "#070b14", "#2a3858");
 
-    // 12 live Pool LED rows inside the glass door
     for (let i = 0; i < POOL_KEYS.length; i++) {
       const key = POOL_KEYS[i];
       const info = state.pool?.[key];
       const st = info?.status || "unconfigured";
       const z = 40 - i * 3;
 
-      // Blade divider line
       const bl = iso(gx + 0.14, gy + 0.96, z - 1);
       const br = iso(gx + 1.01, gy + 0.96, z - 1);
       ctx.strokeStyle = "#1a2338";
@@ -971,7 +889,6 @@
       ctx.lineTo(br.x, br.y);
       ctx.stroke();
 
-      // Status LED color
       let led = "#475569";
       if (st === "online") {
         const blink = Math.sin(t * (3.5 + i * 0.7) + i) > -0.35;
@@ -989,7 +906,6 @@
       const l3 = iso(gx + 0.62, gy + 0.97, z);
       pxRect(l1.x, l1.y, 2, 2, led);
       pxRect(l2.x, l2.y, 2, 2, st === "online" ? "#22d3ee" : "#1e293b");
-      // Tiny activity flicker bar
       if (st === "online") {
         const barW = 2 + Math.floor((Math.sin(t * 9 + i * 2.1) * 0.5 + 0.5) * 4);
         pxRect(l3.x, l3.y, barW, 1, "#6ee7b7");
@@ -999,7 +915,6 @@
     }
   }
 
-  // Draw one isometric workstation (desk + chair + character + monitors + lamp + aura)
   function drawWorkstation(slotIndex, t) {
     const slot = DESK_SLOTS[slotIndex];
     const agent = getAgentAtSlot(slotIndex);
@@ -1017,7 +932,6 @@
     const deskX = gx - dw / 2;
     const deskY = gy - 0.1;
 
-    // 1) Floor aura ring / selection / hover highlight
     if (occupied) {
       let aura = null;
       if (status === "Running") {
@@ -1047,7 +961,6 @@
       );
     }
 
-    // Event flash ring
     if (occupied && deskFlashes.has(agent.id)) {
       const fl = deskFlashes.get(agent.id);
       ctx.save();
@@ -1061,7 +974,6 @@
       ctx.restore();
     }
 
-    // 2) Swivel chair behind desk (pushed slightly in if empty)
     const chairY = occupied ? deskY - 0.56 : deskY - 0.42;
     const chairCol = occupied
       ? slot.isLead
@@ -1069,20 +981,15 @@
         : "#2f3c59"
       : "#1f2738";
     const chairPos = iso(gx, chairY, 0);
-    // Chair caster star base
     pxRect(chairPos.x - 5, chairPos.y - 1, 10, 2, "#0f172a");
     pxRect(chairPos.x - 1, chairPos.y - 4, 2, 4, "#334155");
-    // Seat cushion
     drawIsoBox(gx - 0.28, chairY - 0.22, 4, 0.56, 0.48, 3, chairCol, "#1e293b", "#111827");
-    // Chair backrest
     drawIsoBox(gx - 0.26, chairY - 0.26, 7, 0.52, 0.14, 11, chairCol, "#1e293b", "#0f172a");
 
-    // 3) Seated pixel character (facing SE toward desk & viewer)
     if (occupied) {
       drawCharacter(agent, gx, chairY + 0.04, status, t, slot.isLead);
     }
 
-    // 4) Desk legs + tabletop
     const legCol = "#182032";
     const l1 = iso(deskX + 0.08, deskY + 0.08, 0);
     const l2 = iso(deskX + dw - 0.16, deskY + 0.08, 0);
@@ -1102,7 +1009,6 @@
     const sideR = occupied ? (slot.isLead ? "#382418" : "#2f221b") : "#17161e";
     drawIsoBox(deskX, deskY, 10, dw, dd, 3, topCol, sideL, sideR, "#12101a");
 
-    // 5) Keyboard & mouse on desk
     const kp = iso(gx - 0.05, deskY + 0.24, 13);
     pxRect(kp.x - 5, kp.y - 1, 10, 3, occupied ? "#1e293b" : "#151924");
     if (occupied) {
@@ -1110,7 +1016,6 @@
     }
     pxRect(kp.x + 7, kp.y, 2, 2, "#334155");
 
-    // Animated hands tapping on keyboard when Running
     if (occupied && status === "Running") {
       const look = getCharacterLook(agent);
       const tapL = Math.sin(t * 24 + look.seed) > 0 ? 0 : 1;
@@ -1119,13 +1024,11 @@
       pxRect(kp.x + 2, kp.y - 2 - tapR, 2, 2, look.skin);
     }
 
-    // 6) Desk Lamp (left corner of desk)
     const lampBase = iso(deskX + 0.16, deskY + 0.22, 13);
     pxRect(lampBase.x - 2, lampBase.y - 1, 4, 2, "#475569");
     pxRect(lampBase.x - 1, lampBase.y - 8, 1, 7, "#64748b");
     pxRect(lampBase.x - 1, lampBase.y - 9, 5, 2, occupied ? "#fbbf24" : "#334155");
     if (occupied) {
-      // Warm amber bulb glow cone
       pxRect(lampBase.x + 1, lampBase.y - 7, 2, 2, "#fef08a");
       ctx.save();
       ctx.globalAlpha = 0.12;
@@ -1139,10 +1042,8 @@
       ctx.restore();
     }
 
-    // 7) Dual Angled Monitors on desk
     drawMonitorPair(deskX, deskY, dw, dd, occupied, status, t, slot.isLead, agent?.id);
 
-    // 8) Tiny Executive golden plaque for Lead desk
     if (slot.isLead) {
       const pl = iso(deskX + dw - 0.35, deskY + dd - 0.12, 13);
       pxRect(pl.x - 3, pl.y - 2, 6, 3, "#f59e0b");
@@ -1151,7 +1052,6 @@
   }
 
   function drawMonitorPair(deskX, deskY, dw, dd, occupied, status, t, isLead, agentId) {
-    // Draw two crisp front-angled mini monitors separated cleanly so both scrolling code screens read clearly
     const m1 = iso(deskX + dw * 0.27, deskY + dd * 0.78, 13);
     const m2 = iso(deskX + dw * 0.80, deskY + dd * 0.62, 13);
 
@@ -1162,12 +1062,9 @@
   function drawSingleMonitor(x, y, w, h, occupied, status, t, agentId, idx) {
     const mx = Math.round(x - w / 2);
     const my = Math.round(y - h - 2);
-    // Stand
     pxRect(Math.round(x - 1), y - 2, 2, 3, "#334155");
     pxRect(Math.round(x - 3), y, 6, 1, "#1e293b");
-    // Bezel
     pxRect(mx - 1, my - 1, w + 2, h + 2, "#0f172a");
-    // Screen border highlight
     let bezelGlow = "#1e293b";
     let screenBg = "#0c111d";
     if (occupied) {
@@ -1190,14 +1087,12 @@
     pxRect(mx, my, w, h, screenBg);
 
     if (!occupied) {
-      // Subtle diagonal glass glint on darkened empty screen
       pxRect(mx + 1, my + 1, 2, 1, "#1f2937");
       pxRect(mx + 2, my + 2, 1, 1, "#1f2937");
       return;
     }
 
     if (status === "Running") {
-      // Animated scrolling pixel code lines!
       const scroll = Math.floor(t * 6) % 8;
       const lineColors = ["#34d399", "#38bdf8", "#a78bfa", "#e2e8f0", "#fbbf24"];
       const seed = hashStr(agentId || "a") + idx * 13;
@@ -1207,20 +1102,17 @@
         const col = lineColors[(lIdx + seed) % lineColors.length];
         pxRect(mx + 1, my + 1 + row, len, 1, col);
       }
-      // Subtle monitor screen glow halo
       ctx.save();
       ctx.globalAlpha = 0.12;
       pxRect(mx - 3, my - 2, w + 6, h + 4, "#38bdf8");
       ctx.restore();
     } else if (status === "Waiting") {
-      // Idle soft header + blinking prompt cursor
       pxRect(mx + 1, my + 1, w - 3, 1, "#60a5fa");
       pxRect(mx + 1, my + 3, Math.max(2, w - 5), 1, "#3b82f6");
       if (Math.sin(t * 3.5 + idx) > 0) {
         pxRect(mx + 1, my + h - 2, 2, 1, "#93c5fd");
       }
     } else if (status === "Blocked") {
-      // Warning red alert bars & exclamation dot
       pxRect(mx + 1, my + 1, w - 2, 1, "#f87171");
       pxRect(mx + Math.floor(w / 2), my + 2, 1, 2, "#fde047");
       pxRect(mx + Math.floor(w / 2), my + 5, 1, 1, "#fde047");
@@ -1229,7 +1121,6 @@
       pxRect(mx - 4, my - 3, w + 8, h + 6, "#ef4444");
       ctx.restore();
     } else if (status === "Completed") {
-      // Crisp tiny green checkmark
       const cx = mx + Math.floor(w / 2);
       const cy = my + Math.floor(h / 2);
       pxRect(cx - 2, cy, 1, 1, "#4ade80");
@@ -1245,7 +1136,6 @@
     const p = iso(gx, gy, 0);
     const phase = (look.seed % 100) / 10;
 
-    // Breathing / typing subtle bob
     let bob = 0;
     if (status === "Running") {
       bob = Math.sin(t * 14 + phase) > 0.4 ? -1 : 0;
@@ -1256,17 +1146,13 @@
     const cx = p.x;
     const baseY = p.y - 7 + bob;
 
-    // Torso / hoodie
     pxRect(cx - 4, baseY - 7, 8, 8, look.shirt);
-    // Hoodie shadow right edge
     pxRect(cx + 2, baseY - 7, 2, 8, "rgba(0,0,0,0.22)");
-    // Collar / Lead tie
     pxRect(cx - 2, baseY - 7, 4, 2, "rgba(255,255,255,0.18)");
     if (look.accessory === "tie" || isLead) {
       pxRect(cx, baseY - 6, 1, 4, "#fbbf24");
     }
 
-    // Shoulders & coffee sip animation during Waiting
     const sipping =
       status === "Waiting" && Math.sin(t * 0.9 + phase) > 0.72;
     if (sipping) {
@@ -1275,20 +1161,16 @@
       pxRect(cx + 2, baseY - 11, 3, 1, "#78350f");
     }
 
-    // Head
     const hx = cx - 4;
     const hy = baseY - 16;
     pxRect(hx, hy, 8, 8, look.skin);
-    // Subtle cheek warmth on happy Completed
     if (status === "Completed") {
       pxRect(hx + 1, hy + 5, 1, 1, "#f87171");
       pxRect(hx + 6, hy + 5, 1, 1, "#f87171");
     }
 
-    // Eyes with natural blinking
     const blinking = Math.sin(t * 1.1 + phase * 3) > 0.96;
     if (status === "Completed") {
-      // Happy ^ ^ eyes
       pxRect(hx + 1, hy + 3, 2, 1, "#1e1b24");
       pxRect(hx + 5, hy + 3, 2, 1, "#1e1b24");
     } else if (blinking) {
@@ -1299,7 +1181,6 @@
       pxRect(hx + 5, hy + 3, 1, 2, "#111827");
     }
 
-    // Glasses / Headset / Headphones
     if (look.accessory === "glasses") {
       pxRect(hx + 1, hy + 3, 3, 2, "rgba(56, 189, 248, 0.35)");
       pxRect(hx + 4, hy + 3, 1, 1, "#334155");
@@ -1313,37 +1194,30 @@
       pxRect(hx - 1, hy + 5, 4, 1, "#94a3b8");
     }
 
-    // Hairstyles
     if (look.hairStyle === 0) {
-      // Short crop
       pxRect(hx, hy - 1, 8, 3, look.hair);
       pxRect(hx, hy, 1, 3, look.hair);
       pxRect(hx + 7, hy, 1, 2, look.hair);
     } else if (look.hairStyle === 1) {
-      // Spiky swept
       pxRect(hx - 1, hy - 1, 9, 3, look.hair);
       pxRect(hx + 1, hy - 3, 3, 2, look.hair);
       pxRect(hx + 5, hy - 2, 2, 1, look.hair);
     } else if (look.hairStyle === 2) {
-      // Bob / long
       pxRect(hx - 1, hy - 1, 10, 3, look.hair);
       pxRect(hx - 1, hy + 1, 2, 7, look.hair);
       pxRect(hx + 7, hy + 1, 2, 6, look.hair);
     } else if (look.hairStyle === 3) {
-      // Curly puff
       pxRect(hx - 1, hy - 2, 10, 4, look.hair);
       pxRect(hx, hy - 3, 8, 1, look.hair);
       pxRect(hx - 1, hy + 1, 1, 2, look.hair);
       pxRect(hx + 8, hy + 1, 1, 2, look.hair);
     } else {
-      // Beanie hat
       pxRect(hx - 1, hy - 2, 10, 4, "#0ea5e9");
       pxRect(hx, hy - 3, 8, 1, "#38bdf8");
       pxRect(hx - 1, hy + 1, 10, 1, "#0369a1");
     }
   }
 
-  // Draw floating pixel speech bubbles, status badges, and desk nameplates on top of scene
   function drawDeskOverlays(t) {
     ctx.font = "bold 6px monospace";
     ctx.textBaseline = "middle";
@@ -1354,22 +1228,20 @@
       const p = iso(slot.gx, slot.gy, 0);
 
       if (!agent) {
-        // Subtle darkened empty desk label on hover
         if (
           state.hoveredTarget?.type === "desk" &&
           state.hoveredTarget.slotIndex === i
         ) {
-          drawPixelTag(p.x, p.y + 8, "EMPTY", "#1e293b", "#475569", "#94a3b8");
+          drawPixelTag(p.x, p.y + 8, tr("office.empty"), "#1e293b", "#475569", "#94a3b8");
         }
         continue;
       }
 
       const status = getEffectiveStatus(agent);
-      const nameRaw = agent.name || agent.role || agent.id || "Agent";
+      const nameRaw = agent.name || agent.role || agent.id || tr("common.agent");
       const shortName =
         nameRaw.length > 10 ? nameRaw.slice(0, 9) + "…" : nameRaw;
 
-      // Desk nameplate underneath front edge
       const plateBorder =
         status === "Blocked"
           ? "#f87171"
@@ -1389,12 +1261,11 @@
         "#e2e8f0"
       );
 
-      // Floating status bubble above character head
       const bubbleY = p.y - 36 + Math.round(Math.sin(t * 3 + i) * 1.2);
       if (status === "Running") {
         const tool = agent.last_tool
           ? String(agent.last_tool).slice(0, 8)
-          : "RUN";
+          : tr("office.bubbleRun");
         drawSpeechBubble(p.x, bubbleY, tool, "#072b2a", "#34d399", "#a7f3d0");
       } else if (status === "Blocked") {
         const bounce = Math.abs(Math.sin(t * 6.5)) * 4;
@@ -1402,12 +1273,11 @@
         drawSpeechBubble(
           p.x,
           p.y - 37 - bounce,
-          "PERM?",
+          tr("office.bubblePerm"),
           blink ? "#7f1d1d" : "#450a0a",
           blink ? "#fbbf24" : "#f87171",
           "#fef08a"
         );
-        // Flashing red `!` triangle badge right above bubble
         pxRect(p.x - 4, p.y - 54 - bounce, 8, 9, blink ? "#ef4444" : "#f59e0b");
         pxRect(p.x - 3, p.y - 53 - bounce, 6, 7, "#991b1b");
         pxRect(p.x, p.y - 52 - bounce, 1, 3, "#fef08a");
@@ -1416,8 +1286,7 @@
         const dots = ".".repeat(1 + (Math.floor(t * 2.2 + i) % 3));
         drawSpeechBubble(p.x, bubbleY, dots, "#0f1e38", "#38bdf8", "#bae6fd");
       } else if (status === "Completed") {
-        drawSpeechBubble(p.x, bubbleY, "✓ OK", "#052e16", "#4ade80", "#bbf7d0");
-        // Gentle happy sparkle particles around completed desk
+        drawSpeechBubble(p.x, bubbleY, tr("office.bubbleOk"), "#052e16", "#4ade80", "#bbf7d0");
         if (Math.random() < 0.035) {
           spawnBurst(slot.gx, slot.gy - 0.1, 20, "#4ade80", 2, 14);
         }
@@ -1444,13 +1313,11 @@
     const h = 10;
     const x = Math.round(cx - w / 2);
     const y = Math.round(cy - h / 2);
-    // Crisp pixel border (cut corners feel)
     ctx.fillStyle = border;
     ctx.fillRect(x, y - 1, w, h + 2);
     ctx.fillRect(x - 1, y, w + 2, h);
     ctx.fillStyle = bg;
     ctx.fillRect(x, y, w, h);
-    // Tail pointer
     ctx.fillStyle = border;
     ctx.fillRect(Math.round(cx - 2), y + h + 1, 4, 1);
     ctx.fillRect(Math.round(cx - 1), y + h + 2, 2, 1);
@@ -1463,7 +1330,6 @@
   }
 
   function updateAndDrawParticles(dt) {
-    // Floating moonlight dust motes
     for (const d of ambientDust) {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
@@ -1477,7 +1343,6 @@
       pxRect(d.x, d.y, 1, 1, "#bae6fd");
     }
 
-    // Coffee steam puffs
     for (let i = steamPuffs.length - 1; i >= 0; i--) {
       const s = steamPuffs[i];
       s.y -= s.vy * dt;
@@ -1491,12 +1356,11 @@
       pxRect(s.x, s.y, 2, 2, "#e2e8f0");
     }
 
-    // Event burst particles
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 42 * dt; // subtle gravity
+      p.vy += 42 * dt;
       p.life -= dt;
       if (p.life <= 0) {
         particles.splice(i, 1);
@@ -1506,7 +1370,6 @@
       pxRect(p.x, p.y, p.size, p.size, p.color);
     }
 
-    // Desk pulse flashes
     for (const [id, fl] of deskFlashes.entries()) {
       fl.alpha -= dt * 1.45;
       fl.radius += dt * 32;
@@ -1516,7 +1379,6 @@
     ctx.globalAlpha = 1;
   }
 
-  // Main render frame
   let lastTs = performance.now();
   function renderFrame(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
@@ -1527,7 +1389,6 @@
     drawFloor();
     drawWalls(t);
 
-    // Depth-sorted props and workstations (Painter's algorithm by gx + gy)
     const drawables = [
       { depth: 1.0 + 1.0, fn: () => drawPlant(0.9, 0.9, 0.95) },
       { depth: 9.5 + 1.0, fn: () => drawServerRack(9.4, 0.9, t) },
@@ -1551,7 +1412,6 @@
     updateAndDrawParticles(dt);
     drawDeskOverlays(t);
 
-    // Blit crisp virtual pixel buffer to full-viewport display canvas
     displayCtx.imageSmoothingEnabled = false;
     displayCtx.fillStyle = "#060911";
     displayCtx.fillRect(0, 0, window.innerWidth, window.innerHeight);
@@ -1570,9 +1430,7 @@
     requestAnimationFrame(renderFrame);
   }
 
-  // Hit-testing in virtual coordinates
   function hitTest(vx, vy) {
-    // 1) Desks / characters (front-to-back order)
     const order = DESK_SLOTS.map((s, i) => ({ s, i })).sort(
       (a, b) => b.s.gx + b.s.gy - (a.s.gx + a.s.gy)
     );
@@ -1585,13 +1443,11 @@
       }
     }
 
-    // 2) Server rack
     const sr = iso(9.95, 1.4, 22);
     if (vx >= sr.x - 22 && vx <= sr.x + 22 && vy >= sr.y - 28 && vy <= sr.y + 28) {
       return { type: "server" };
     }
 
-    // 3) Whiteboard
     const wb1 = iso(1.5, 0, 58);
     const wb2 = iso(6.3, 0, 26);
     if (vx >= wb1.x && vx <= wb2.x && vy >= wb1.y - 4 && vy <= wb2.y + 4) {
@@ -1609,7 +1465,7 @@
 
     let html = "";
     if (target.type === "server") {
-      html = `<div class="tip-title">Provider Pool LEDs</div>`;
+      html = `<div class="tip-title">${escapeHtml(tr("office.ledsTitle"))}</div>`;
       for (const k of POOL_KEYS) {
         const item = state.pool?.[k];
         const st = item?.status || "unconfigured";
@@ -1622,16 +1478,16 @@
             : st === "offline"
             ? "#f87171"
             : "#64748b";
-        html += `<div class="tip-row"><span><i class="tip-dot" style="background:${dotCol}"></i>${escapeHtml(label)}</span><span style="color:${dotCol}">${escapeHtml(st)}</span></div>`;
+        html += `<div class="tip-row"><span><i class="tip-dot" style="background:${dotCol}"></i>${escapeHtml(label)}</span><span style="color:${dotCol}">${escapeHtml(trOr(`pool.status.${st}`, st))}</span></div>`;
       }
     } else if (target.type === "whiteboard") {
       const counts = getCounts();
-      const proj = state.projectDir || "(not set)";
-      html = `<div class="tip-title">Project Whiteboard</div>` +
+      const proj = state.projectDir || tr("office.notSet");
+      html = `<div class="tip-title">${escapeHtml(tr("office.whiteboard"))}</div>` +
         `<div style="color:#cbd5e1;word-break:break-all;margin-bottom:4px;">${escapeHtml(proj)}</div>` +
-        `<div class="tip-row"><span>Total Agents</span><span>${counts.total}</span></div>` +
-        `<div class="tip-row"><span>Running</span><span style="color:#34d399">${counts.running}</span></div>` +
-        `<div class="tip-row"><span>Blocked</span><span style="color:#f87171">${counts.blocked}</span></div>`;
+        `<div class="tip-row"><span>${escapeHtml(tr("office.totalAgents"))}</span><span>${counts.total}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("status.running"))}</span><span style="color:#34d399">${counts.running}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("status.blocked"))}</span><span style="color:#f87171">${counts.blocked}</span></div>`;
     } else if (target.type === "desk" && target.agentId) {
       const a = state.agents.find((x) => x.id === target.agentId);
       if (!a) {
@@ -1641,8 +1497,8 @@
       const st = getEffectiveStatus(a);
       html = `<div class="tip-title">${escapeHtml(a.name || a.id)}</div>` +
         `<div style="color:#94a3b8;margin-bottom:3px;">${escapeHtml(a.role || "")}</div>` +
-        `<div class="tip-row"><span>Status</span><span>${escapeHtml(st)}</span></div>` +
-        `<div class="tip-row"><span>Tool</span><span style="color:#fbbf24">${escapeHtml(a.last_tool || "—")}</span></div>`;
+        `<div class="tip-row"><span>${escapeHtml(tr("common.status"))}</span><span>${escapeHtml(tr(`status.${st.toLowerCase()}`))}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("common.tool"))}</span><span style="color:#fbbf24">${escapeHtml(a.last_tool || "—")}</span></div>`;
     } else {
       hoverTip.classList.remove("visible");
       return;
@@ -1664,7 +1520,6 @@
     hoverTip.style.top = `${ly}px`;
   }
 
-  // Counts & HUD DOM updates
   function getCounts() {
     let running = 0;
     let waiting = 0;
@@ -1696,35 +1551,32 @@
 
     if (overflowCount > 0) {
       statOverflow.style.display = "inline-flex";
-      statOverflow.textContent = `+${overflowCount} more`;
+      statOverflow.textContent = tr("office.more", { count: overflowCount });
     } else {
       statOverflow.style.display = "none";
     }
 
-    // Connection pill
     connPill.className = "conn-pill";
     if (state.conn === "online") {
       connPill.classList.add("online");
-      connText.textContent = "Live";
+      connText.textContent = tr("office.live");
     } else if (state.conn === "offline") {
       connPill.classList.add("offline");
-      connText.textContent = "Offline";
+      connText.textContent = tr("office.offline");
     } else {
-      connText.textContent = "Reconnecting";
+      connText.textContent = tr("sse.reconnecting");
     }
 
-    // Demo button state
     if (state.demoRunning) {
-      demoBtn.textContent = "Stop Demo";
+      demoBtn.textContent = tr("demo.stop");
       demoBtn.classList.remove("primary");
       demoBtn.classList.add("danger");
     } else {
-      demoBtn.textContent = "Demo Raj Indítása";
+      demoBtn.textContent = tr("demo.start");
       demoBtn.classList.remove("danger");
       demoBtn.classList.add("primary");
     }
 
-    // Empty banner
     emptyBanner.classList.toggle(
       "visible",
       state.agents.length === 0 && !state.demoRunning
@@ -1756,14 +1608,14 @@
             `<div class="perm-head" data-focus-agent="${escapeHtml(p.agent_id || "")}">` +
               `<div class="perm-title">` +
                 `<span class="perm-bang">!</span>` +
-                `<span>${escapeHtml(p.agent_name || p.agent_id || "Agent")}</span>` +
+                `<span>${escapeHtml(p.agent_name || p.agent_id || tr("common.agent"))}</span>` +
               `</div>` +
-              `<span class="perm-tool">${escapeHtml(p.tool_name || "Tool")}</span>` +
+              `<span class="perm-tool">${escapeHtml(p.tool_name || tr("common.tool"))}</span>` +
             `</div>` +
             `<div class="perm-preview">${escapeHtml(preview)}</div>` +
             `<div class="perm-actions">` +
-              `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">Approve</button>` +
-              `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">Deny</button>` +
+              `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.approve"))}</button>` +
+              `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.deny"))}</button>` +
             `</div>` +
           `</article>`
         );
@@ -1782,43 +1634,41 @@
     inspector.classList.add("open");
     const st = getEffectiveStatus(agent);
     inspName.textContent = agent.name || agent.id;
-    inspRole.textContent = agent.role || "Agent";
-    inspStatus.textContent = st;
+    inspRole.textContent = agent.role || tr("common.agent");
+    inspStatus.textContent = tr(`status.${st.toLowerCase()}`);
     inspStatus.className = `badge status-${st}`;
-    inspProvider.textContent = agent.provider || "local";
+    inspProvider.textContent = agent.provider || tr("office.local");
     inspModel.textContent = agent.model || "—";
     inspWorktree.textContent = agent.worktree || "main";
     inspTool.textContent = agent.last_tool || "—";
 
-    // Inline permission actions if this agent is currently blocked
     const pending = getPendingPermissions(agent.id);
     if (pending.length > 0) {
       const p = pending[0];
       inspPermSlot.style.display = "block";
       inspPermSlot.innerHTML =
         `<div class="perm-preview" style="margin-bottom:5px;border-color:#f87171;">` +
-          `<strong style="color:#fde68a;">${escapeHtml(p.tool_name || "Tool")}:</strong> ${escapeHtml(formatPermPreview(p).slice(0, 180))}` +
+          `<strong style="color:#fde68a;">${escapeHtml(p.tool_name || tr("common.tool"))}:</strong> ${escapeHtml(formatPermPreview(p).slice(0, 180))}` +
         `</div>` +
         `<div class="perm-actions">` +
-          `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">Approve</button>` +
-          `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">Deny</button>` +
+          `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.approve"))}</button>` +
+          `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.deny"))}</button>` +
         `</div>`;
     } else {
       inspPermSlot.style.display = "none";
       inspPermSlot.innerHTML = "";
     }
 
-    // Latest chat snippets
     const msgs = Array.isArray(agent.messages) ? agent.messages.slice(-6) : [];
     if (msgs.length === 0) {
-      inspMsgs.innerHTML = `<div class="insp-msg sender-system">No messages yet.</div>`;
+      inspMsgs.innerHTML = `<div class="insp-msg sender-system">${escapeHtml(tr("office.noMessages"))}</div>`;
     } else {
       inspMsgs.innerHTML = msgs
         .map((m) => {
           const sender = m.sender || "system";
           return (
             `<div class="insp-msg sender-${escapeHtml(sender)}">` +
-              `<span class="insp-msg-tag">${escapeHtml(sender)}:</span>` +
+              `<span class="insp-msg-tag">${escapeHtml(trOr(`office.sender.${sender}`, sender))}:</span>` +
               `${escapeHtml(String(m.text || "").slice(0, 220))}` +
             `</div>`
           );
@@ -1835,7 +1685,6 @@
     renderInspector();
   }
 
-  // State mutators
   function applySnapshot(data) {
     if (!data || typeof data !== "object") return;
     if (typeof data.project_dir === "string") state.projectDir = data.project_dir;
@@ -1895,7 +1744,6 @@
     if (state.selectedAgentId === agentId) renderInspector();
   }
 
-  // API helpers
   async function fetchState() {
     try {
       const res = await fetch("/api/state", { cache: "no-store" });
@@ -1932,6 +1780,9 @@
       refreshUI();
     } catch (err) {
       console.error("Failed to resolve permission:", err);
+      window.alert(tr("office.resolveFailed", { error: err.message }));
+      renderPermissionCards();
+      renderInspector();
     }
   }
 
@@ -1944,10 +1795,10 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.demoRunning = !state.demoRunning;
       updateHUD();
-      // Refresh state shortly after starting so desks populate immediately
       setTimeout(fetchState, 350);
     } catch (err) {
       console.error("Demo toggle failed:", err);
+      window.alert(tr("office.demoFailed", { error: err.message }));
     } finally {
       demoBtn.disabled = false;
       emptyDemoBtn.disabled = false;
@@ -1962,7 +1813,7 @@
 
     inspSend.disabled = true;
     inspFeedback.className = "insp-feedback";
-    inspFeedback.textContent = "Sending...";
+    inspFeedback.textContent = tr("common.sending");
     try {
       const res = await fetch("/api/prompt", {
         method: "POST",
@@ -1971,20 +1822,20 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       inspInput.value = "";
-      inspFeedback.textContent = "Prompt sent!";
+      const sentText = tr("office.promptSent");
+      inspFeedback.textContent = sentText;
       burstForAgent(agentId, "#38bdf8", 10);
       setTimeout(() => {
-        if (inspFeedback.textContent === "Prompt sent!") inspFeedback.textContent = "";
+        if (inspFeedback.textContent === sentText) inspFeedback.textContent = "";
       }, 2200);
     } catch (err) {
       inspFeedback.className = "insp-feedback err";
-      inspFeedback.textContent = `Send failed: ${err.message}`;
+      inspFeedback.textContent = tr("office.sendFailed", { error: err.message });
     } finally {
       inspSend.disabled = false;
     }
   }
 
-  // Real-time SSE connection (shared stream with Agentorium)
   let evtSource = null;
   let reconnectTimer = null;
 
@@ -2001,7 +1852,6 @@
       try {
         evtSource.close();
       } catch {
-        // ignore
       }
       evtSource = null;
     }
@@ -2105,7 +1955,6 @@
     });
   }
 
-  // Pointer & keyboard events
   displayCanvas.addEventListener("mousemove", (ev) => {
     const vp = screenToVirtual(ev.clientX, ev.clientY);
     const hit = hitTest(vp.x, vp.y);
@@ -2139,7 +1988,6 @@
     }
   });
 
-  // Delegated click handler for Approve/Deny & focus buttons
   document.addEventListener("click", (ev) => {
     const actionBtn = ev.target.closest("[data-perm-action]");
     if (actionBtn) {
@@ -2179,7 +2027,14 @@
 
   window.addEventListener("resize", resizeCanvas);
 
-  // Boot!
+  window.I18N.onChange(() => {
+    hoverTip.classList.remove("visible");
+    inspFeedback.textContent = "";
+    updateHUD();
+    renderPermissionCards();
+    renderInspector();
+  });
+
   resizeCanvas();
   fetchState();
   connectSSE();

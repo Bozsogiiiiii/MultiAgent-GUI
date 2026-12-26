@@ -1,7 +1,3 @@
-<#
-.SYNOPSIS
-    Interactive multi-account OAuth login helper for CLIProxyAPI (Claude, Codex, Antigravity, Google Ultra).
-#>
 $ErrorActionPreference = "Stop"
 $RepoRoot = $PSScriptRoot
 Set-Location $RepoRoot
@@ -25,7 +21,7 @@ function Show-SavedTokens {
     $count = if ($files) { @($files).Count } else { 0 }
     Write-Host ("Saved OAuth tokens in .auth\cliproxy ({0}):" -f $count) -ForegroundColor Cyan
     if ($count -eq 0) {
-        Write-Host "  (none yet / meg nincs bejelentkezett fiok)" -ForegroundColor DarkGray
+        Write-Host "  (none yet)" -ForegroundColor DarkGray
     } else {
         foreach ($f in $files) {
             Write-Host ("  - {0}  ({1:yyyy-MM-dd HH:mm})" -f $f.Name, $f.LastWriteTime) -ForegroundColor Green
@@ -86,16 +82,16 @@ Write-Host "==========================================================" -Foregro
 while ($true) {
     Show-SavedTokens
 
-    Write-Host "Choose provider / Valassz szolgaltatot:" -ForegroundColor White
+    Write-Host "Choose provider:" -ForegroundColor White
     Write-Host "  1  : Claude Pro/Max            (-claude-login)"
-    Write-Host "  1N : Claude Pro/Max No-Browser (-claude-login -no-browser, Incognito / 2. fiok)"
+    Write-Host "  1N : Claude Pro/Max No-Browser (-claude-login -no-browser, Incognito / 2nd account)"
     Write-Host "  2  : ChatGPT/Codex             (-codex-login)"
-    Write-Host "  2D : ChatGPT/Codex Device Code (-codex-device-login, ajanlott 6 fiokhoz)"
+    Write-Host "  2D : ChatGPT/Codex Device Code (-codex-device-login, recommended for 6 accounts)"
     Write-Host "  2N : ChatGPT/Codex No-Browser  (-codex-login -no-browser, Incognito)"
     Write-Host "  3  : Google Antigravity        (-antigravity-login)"
     Write-Host "  4  : Google AI Ultra           (-google-ultra-login)"
-    Write-Host "  S  : Sync & Reload CCR         (modelllista frissitese es CCR ujrainditas)"
-    Write-Host "  Q  : Quit / Kilepes            (ha volt bejelentkezes, automatikusan szinkronizal)"
+    Write-Host "  S  : Sync & Reload CCR         (refresh the model list and restart CCR)"
+    Write-Host "  Q  : Quit                      (syncs automatically if you signed in)"
     Write-Host ""
 
     $choice = (Read-Host "Enter choice (1, 1N, 2, 2D, 2N, 3, 4, S, Q)").Trim().ToUpperInvariant()

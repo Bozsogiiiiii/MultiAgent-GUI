@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""GitHub sign-in with the OAuth device flow (Python 3.12 stdlib only).
-
-The developer registers an OAuth App with "Device Flow" enabled and puts its
-public client id in ``configs/github.json``. Sign-in is required only once that
-id is set. The token is stored in ``.auth/github.json``, DPAPI-encrypted on
-Windows.
-"""
 
 from __future__ import annotations
 
@@ -46,7 +39,6 @@ def config() -> dict[str, str]:
 
 
 def _dpapi(data: bytes, protect: bool) -> bytes:
-    """Encrypt or decrypt for the current Windows user."""
     if os.name != "nt":
         return data
 
@@ -112,23 +104,22 @@ def _set(**changes: Any) -> None:
 
 
 def start() -> dict[str, Any]:
-    """Ask GitHub for a device code and wait for the user in the background."""
     global _generation
     cfg = config()
     if not cfg["client_id"]:
-        _set(state="error", message="A fejlesztő még nem állította be a GitHub bejelentkezést.")
+        _set(state="error", message="The developer has not set up GitHub sign-in yet.")
         return status()
     try:
         data = _request(DEVICE_URL, {"client_id": cfg["client_id"], "scope": cfg["scope"]})
         device_code, user_code = data["device_code"], data["user_code"]
     except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
         applog.error("github", f"Device code request failed: {exc}")
-        _set(state="error", message="Nem sikerült elérni a GitHubot. Ellenőrizd az internetet.")
+        _set(state="error", message="Could not reach GitHub. Check your internet connection.")
         return status()
     with _lock:
         _generation += 1
         generation = _generation
-    _set(state="waiting", user_code=user_code, message="Írd be a kódot a GitHub oldalán.")
+    _set(state="waiting", user_code=user_code, message="Enter the code on the GitHub page.")
     threading.Thread(
         target=_poll,
         args=(generation, cfg["client_id"], device_code, int(data.get("interval") or 5), int(data.get("expires_in") or 900)),
@@ -143,7 +134,7 @@ def _poll(generation: int, client_id: str, device_code: str, interval: int, expi
     while time.monotonic() < deadline:
         time.sleep(interval)
         if generation != _generation:
-            return  # a newer attempt replaced this one
+            return
         try:
             data = _request(TOKEN_URL, {
                 "client_id": client_id,
@@ -154,7 +145,7 @@ def _poll(generation: int, client_id: str, device_code: str, interval: int, expi
                 login = str(_request("https://api.github.com/user", access_token=data["access_token"]).get("login") or "")
                 _save(data["access_token"], login)
                 applog.info("github", "Sign-in succeeded.")
-                _set(state="idle", user_code="", message="Sikeres bejelentkezés.")
+                _set(state="idle", user_code="", message="Signed in successfully.")
                 return
         except (urllib.error.URLError, OSError, ValueError) as exc:
             applog.warn("github", f"Sign-in poll failed, retrying: {exc}")
@@ -164,9 +155,9 @@ def _poll(generation: int, client_id: str, device_code: str, interval: int, expi
             interval += 5
         elif problem and problem != "authorization_pending":
             applog.warn("github", f"Sign-in failed: {problem}")
-            _set(state="error", user_code="", message=f"A bejelentkezés nem sikerült ({problem}).")
+            _set(state="error", user_code="", message=f"Sign-in failed ({problem}).")
             return
-    _set(state="error", user_code="", message="A kód lejárt, kezdd újra.")
+    _set(state="error", user_code="", message="The code has expired, start again.")
 
 
 def logout() -> dict[str, Any]:

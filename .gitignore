@@ -28,3 +28,20 @@ dist/
 *.spec
 Agentorium.exe
 ClaudeMissionControl.exe
+
+# AI development tooling (kept on disk, never published)
+/.agents/
+/.claude/
+/.codex/
+/.impeccable/
+/AGENTS.md
+/AGENTS.local.md
+/CLAUDE.md
+/CLAUDE.local.md
+/AI_DEVELOPMENT_PROMPT.md
+/skills-lock.json
+/skills-manifest.json
+
+# Local working notes (kept on disk, never published)
+docs/PLAN.md
+docs/PROGRESS.md

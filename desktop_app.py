@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Agentorium — Native Windows 11 Desktop Application.
-
-Wraps the local Agentorium UI inside a native Microsoft Edge WebView2
-window (via pywebview) with hardware-accelerated WebGL2/Three.js support for
-embedded Claw3D 3D Office and Office 2D views, and cleanly manages local backend
-services (CLIProxyAPI, CCR Router, Claw3D WS bridge, Claw3D 3D Office, and
-Agentorium HTTP server) with zero stray console windows.
-"""
 
 from __future__ import annotations
 
@@ -39,7 +31,7 @@ from typing import Any
 if os.name == "nt":
     import winreg
 else:
-    winreg = None  # type: ignore[assignment]
+    winreg = None
 
 APP_USER_MODEL_ID = "Agentorium.Desktop.1"
 WINDOW_TITLE = "Agentorium"
@@ -51,15 +43,11 @@ DEFAULT_CLAW3D_PORT = 3000
 DEFAULT_CLAW3D_BRIDGE_PORT = 18789
 DEFAULT_CLAW3D_GATEWAY_TOKEN = "mission-control-local"
 
-# Ensure standard streams exist in PyInstaller --windowed mode so print() inside
-# server.py or sync-ccr-config.py never raises AttributeError.
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-# Keep unused stdlib imports referenced so static analyzers and PyInstaller
-# always retain them for dynamic loading of server.py and sync-ccr-config.py.
 _BUNDLED_STDLIB = (
     datetime,
     http.server,
@@ -300,7 +288,6 @@ def resolve_repo_root() -> Path:
 
 
 def refresh_windows_path() -> None:
-    """Merge Machine + User registry PATH so Explorer double-click finds node/ccr/claude."""
     if os.name != "nt" or winreg is None:
         return
     parts: list[str] = []
@@ -321,7 +308,6 @@ def refresh_windows_path() -> None:
     existing = os.environ.get("PATH", "")
     parts.extend(p.strip() for p in existing.split(";") if p.strip())
 
-    # Common npm/node fallbacks on Windows
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         parts.append(os.path.join(appdata, "npm"))
@@ -340,11 +326,10 @@ def refresh_windows_path() -> None:
 
 
 def load_dotenv(env_path: Path) -> None:
-    """Load .env safely without crashing on empty values or overriding existing env vars."""
     if not env_path.is_file():
         return
     try:
-        content = env_path.read_text(encoding="utf-8", errors="replace")
+        content = env_path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return
     for raw_line in content.splitlines():
@@ -362,8 +347,16 @@ def load_dotenv(env_path: Path) -> None:
         val = val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
             val = val[1:-1]
-        if key not in os.environ:
+        if "\0" not in val and key not in os.environ:
             os.environ[key] = val
+
+
+def env_port(name: str, default: int) -> int:
+    try:
+        port = int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+    return port if 0 < port < 65536 else default
 
 
 def is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.35) -> bool:
@@ -410,9 +403,96 @@ def http_get_json(url: str, timeout: float = 1.5) -> tuple[int, Any]:
         return resp.status, json.loads(data)
 
 
-class DesktopServiceManager:
-    """Starts and cleanly shuts down local Agentorium backend services."""
+def is_agentorium(port: int, attempts: int = 3) -> bool:
+    for attempt in range(attempts):
+        try:
+            status, data = http_get_json(f"http://127.0.0.1:{port}/api/update/status", timeout=3.0)
+            return (
+                status == 200
+                and isinstance(data, dict)
+                and "current_version" in data
+                and str(data.get("repo", "")).endswith("/MultiAgent-GUI")
+            )
+        except (urllib.error.HTTPError, ValueError):
+            return False
+        except Exception:
+            if attempt + 1 < attempts:
+                time.sleep(0.5)
+    return False
 
+
+def kill_spawned_processes(names: tuple[str, ...] = ("claude.exe", "node.exe", "cmd.exe", "cliproxyapi.exe")) -> None:
+    if os.name != "nt":
+        return
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4)]
+
+    def created(pid: int) -> int:
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return 0
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                return 0
+            return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+        finally:
+            kernel.CloseHandle(handle)
+
+    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)
+    if snapshot == wintypes.HANDLE(-1).value:
+        return
+    found: list[int] = []
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.th32ParentProcessID == os.getpid() and entry.szExeFile.lower() in names:
+                found.append(entry.th32ProcessID)
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+
+    own = created(os.getpid())
+    for pid in found:
+        if own and created(pid) >= own:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=NO_WINDOW,
+                    timeout=5,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+class DesktopServiceManager:
     def __init__(
         self,
         repo_root: Path,
@@ -425,12 +505,10 @@ class DesktopServiceManager:
         self.no_router = no_router
         self.no_claw3d = no_claw3d
 
-        self.cliproxy_port = int(os.environ.get("CLIPROXY_PORT", str(DEFAULT_CLIPROXY_PORT)) or DEFAULT_CLIPROXY_PORT)
-        self.ccr_port = int(os.environ.get("CCR_PORT", str(DEFAULT_CCR_PORT)) or DEFAULT_CCR_PORT)
-        self.claw3d_port = int(os.environ.get("CLAW3D_PORT", str(DEFAULT_CLAW3D_PORT)) or DEFAULT_CLAW3D_PORT)
-        self.claw3d_bridge_port = int(
-            os.environ.get("CLAW3D_BRIDGE_PORT", str(DEFAULT_CLAW3D_BRIDGE_PORT)) or DEFAULT_CLAW3D_BRIDGE_PORT
-        )
+        self.cliproxy_port = env_port("CLIPROXY_PORT", DEFAULT_CLIPROXY_PORT)
+        self.ccr_port = env_port("CCR_PORT", DEFAULT_CCR_PORT)
+        self.claw3d_port = env_port("CLAW3D_PORT", DEFAULT_CLAW3D_PORT)
+        self.claw3d_bridge_port = env_port("CLAW3D_BRIDGE_PORT", DEFAULT_CLAW3D_BRIDGE_PORT)
         self.claw3d_gateway_token = (
             os.environ.get("CLAW3D_GATEWAY_TOKEN", DEFAULT_CLAW3D_GATEWAY_TOKEN) or DEFAULT_CLAW3D_GATEWAY_TOKEN
         )
@@ -453,7 +531,6 @@ class DesktopServiceManager:
         self._log_lines: list[str] = []
 
     def _log_stream(self, name: str) -> Any:
-        """File that receives a sidecar's console output (fresh each start)."""
         try:
             log_dir = self.repo_root / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
@@ -688,6 +765,11 @@ class DesktopServiceManager:
 
     def start_mission_control(self) -> None:
         if is_port_open(self.port):
+            if not is_agentorium(self.port):
+                raise RuntimeError(
+                    f"Port {self.port} is used by another program, not Agentorium. "
+                    "Close that program or start with --port <number>."
+                )
             self.statuses["mc"] = "ready"
             self._log(f"Agentorium already listening on port {self.port}.")
             return
@@ -746,12 +828,10 @@ class DesktopServiceManager:
                 except Exception:
                     pass
 
-        # Start Agentorium server immediately for snappy UX
         notify("Starting Agentorium server...")
         self.start_mission_control()
         notify("Starting Claw3D 3D Office, CLIProxyAPI & CCR Router...")
 
-        # Boot auxiliary services concurrently so splash screen stays fast
         threads: list[threading.Thread] = []
         if not self.no_claw3d:
             threads.append(threading.Thread(target=self.start_claw3d, name="start-claw3d", daemon=True))
@@ -764,7 +844,6 @@ class DesktopServiceManager:
 
         ready = self.wait_for_api(timeout=10.0)
 
-        # Wait briefly for sidecars so initial UI pool pills & Claw3D status are accurate
         join_deadline = time.monotonic() + 5.0
         for t in threads:
             remaining = max(0.0, join_deadline - time.monotonic())
@@ -786,7 +865,6 @@ class DesktopServiceManager:
             httpd = self.http_server
             server_mod = self.server_module
 
-        # 1. Stop any running demo, lazily started Claw3D server, & close HTTP server cleanly
         if server_mod is not None and hasattr(server_mod, "STATE"):
             try:
                 server_mod.STATE.stop_demo(silent=True)
@@ -807,7 +885,6 @@ class DesktopServiceManager:
             except Exception:
                 pass
 
-        # 2. Stop CCR ONLY if we started it
         if ccr_started and ccr_cmd:
             try:
                 cmd_line = f'cmd.exe /c ""{ccr_cmd}" stop"'
@@ -824,7 +901,11 @@ class DesktopServiceManager:
             except Exception:
                 pass
 
-        # 3. Terminate child processes ONLY that we started
+        try:
+            kill_spawned_processes()
+        except Exception as exc:
+            self._log(f"Stopping spawned processes failed: {exc}")
+
         for name, proc in children:
             if proc.poll() is not None:
                 continue
@@ -841,7 +922,7 @@ class DesktopServiceManager:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    default_port = int(os.environ.get("PORT", os.environ.get("MISSION_CONTROL_PORT", str(DEFAULT_PORT))) or DEFAULT_PORT)
+    default_port = env_port("PORT", env_port("MISSION_CONTROL_PORT", DEFAULT_PORT))
     parser = argparse.ArgumentParser(description="Agentorium Native Desktop App")
     parser.add_argument("--port", type=int, default=default_port, help="Agentorium server port (default: 8787)")
     parser.add_argument("--no-router", action="store_true", help="Skip starting CLIProxyAPI and CCR")
@@ -903,7 +984,14 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             manager.shutdown()
 
-    import webview  # Imported after --smoke-test fast path
+    try:
+        import webview
+    except ImportError:
+        message = "pywebview is not installed. Run: python -m pip install pywebview"
+        print(message, file=sys.stderr, flush=True)
+        if os.name == "nt":
+            ctypes.windll.user32.MessageBoxW(None, message, WINDOW_TITLE, 0x10)
+        return 1
 
     icon_path = repo_root / "static" / "icon.ico"
     local_app_data = os.environ.get("LOCALAPPDATA") or str(repo_root / ".auth")
@@ -913,11 +1001,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             old_dir.rename(storage_dir.parent)
         except OSError:
-            pass  # in use by an older build: start with a fresh profile
+            pass
     try:
         storage_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
-        storage_dir = None  # type: ignore[assignment]
+        storage_dir = None
 
     window = webview.create_window(
         WINDOW_TITLE,
