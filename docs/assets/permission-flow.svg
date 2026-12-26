@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 466" role="img" aria-labelledby="t d" font-family="Segoe UI, system-ui, sans-serif">
+<title id="t">How a permission request runs</title>
+<desc id="d">Claude Code calls the hook, the hook waits on the server, and the user's decision travels back.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7aa2ff"/></marker></defs>
+<rect width="960" height="466" rx="14" fill="#10141c"/>
+<path d="M90.0 70V446" stroke="#4a556d" stroke-dasharray="4 5"/><rect x="15.0" y="26" width="150" height="40" rx="8" fill="#1d2330" stroke="#4a556d"/><text x="90.0" y="51" fill="#edf0f6" font-size="14" font-weight="600" text-anchor="middle">Claude Code</text>
+<path d="M350.0 70V446" stroke="#4a556d" stroke-dasharray="4 5"/><rect x="275.0" y="26" width="150" height="40" rx="8" fill="#1d2330" stroke="#4a556d"/><text x="350.0" y="51" fill="#edf0f6" font-size="14" font-weight="600" text-anchor="middle">mission_hook.py</text>
+<path d="M610.0 70V446" stroke="#4a556d" stroke-dasharray="4 5"/><rect x="535.0" y="26" width="150" height="40" rx="8" fill="#1d2330" stroke="#4a556d"/><text x="610.0" y="51" fill="#edf0f6" font-size="14" font-weight="600" text-anchor="middle">server.py</text>
+<path d="M870.0 70V446" stroke="#4a556d" stroke-dasharray="4 5"/><rect x="795.0" y="26" width="150" height="40" rx="8" fill="#1d2330" stroke="#4a556d"/><text x="870.0" y="51" fill="#edf0f6" font-size="14" font-weight="600" text-anchor="middle">Interface</text>
+<path d="M90.0 112 350.0 112" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="220.0" y="104.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">PermissionRequest (stdin)</text>
+<path d="M350.0 160 610.0 160" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="480.0" y="152.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">POST /api/hook</text>
+<path d="M610.0 208 870.0 208" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="740.0" y="200.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">SSE: permission_request</text>
+<path d="M350.0 256 610.0 256" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="480.0" y="248.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">GET /api/permission/wait/&lt;id&gt;</text>
+<path d="M870.0 304 610.0 304" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="740.0" y="296.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">POST /api/permission/&lt;id&gt;/resolve</text>
+<path d="M610.0 352 350.0 352" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="480.0" y="344.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">allow or deny</text>
+<path d="M350.0 400 90.0 400" stroke="#7aa2ff" stroke-width="1.6" fill="none" marker-end="url(#a)"/><text x="220.0" y="392.0" fill="#aab3c5" font-size="12.5" text-anchor="middle">hookSpecificOutput (stdout)</text>
+</svg>

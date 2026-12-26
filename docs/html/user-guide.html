@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User guide · Agentorium</title>
+<link rel="icon" href="../../static/icon.ico">
+<style>
+:root{color-scheme:light dark;--bg:#fbfcfe;--side:#f1f4f9;--card:#fff;--text:#1a2233;--soft:#53607a;--line:#d9dfea;--accent:#2f5bd0;--tint:#eaf0ff;--code:#eef1f7}
+@media(prefers-color-scheme:dark){:root{--bg:#0f131b;--side:#141923;--card:#171d28;--text:#e8ecf4;--soft:#a5afc3;--line:#2b3445;--accent:#8fb0ff;--tint:#1b2540;--code:#1c2331}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+a{color:var(--accent);text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:3px}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:var(--card);padding:8px 12px;z-index:2}
+.layout{display:grid;grid-template-columns:290px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);border-right:1px solid var(--line);padding:28px 20px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.brand{display:block;margin-bottom:18px;font-size:20px;font-weight:700;color:var(--text);text-decoration:none}
+.side ul{list-style:none;margin:0;padding:0}
+.side li a{display:block;padding:5px 10px;border-radius:6px;color:var(--soft);text-decoration:none;font-size:14px;line-height:1.4}
+.side li a:hover{color:var(--text);background:var(--tint)}
+.side li a[aria-current]{color:var(--accent);background:var(--tint);font-weight:600}
+.pages{padding-bottom:16px!important;margin-bottom:16px!important;border-bottom:1px solid var(--line)}
+.toc ul a{padding-left:24px;font-size:13px}
+main{padding:52px clamp(20px,5vw,72px) 96px;max-width:1020px;width:100%}
+h1,h2,h3{line-height:1.25;text-wrap:balance}
+h1{font-size:38px;letter-spacing:-.02em;margin:0 0 20px}
+h2{font-size:26px;margin:60px 0 16px;padding-top:26px;border-top:1px solid var(--line)}
+h3{font-size:19px;margin:36px 0 10px}
+p,ul,ol,blockquote{max-width:74ch}
+li{margin:5px 0}
+code{font:.88em/1.5 "Cascadia Code",Consolas,monospace;background:var(--code);padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:16px;overflow-x:auto}
+pre code{background:none;padding:0;overflow-wrap:normal}
+.table{overflow-x:auto;margin:20px 0;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.5}
+th,td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--line)}
+th{background:var(--side);font-weight:600}
+tr:last-child td{border-bottom:0}
+td{min-width:120px}
+blockquote{margin:22px 0;padding:12px 18px;background:var(--tint);border-radius:8px}
+blockquote p{margin:0}
+figure{margin:28px 0}
+figure img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:10px}
+figcaption{color:var(--soft);font-size:14px;margin-top:8px}
+@media(max-width:860px){.layout{display:block}.side{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}.toc ul{display:none}main{padding-top:32px}h1{font-size:30px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{.side,.skip{display:none}.layout{display:block}main{max-width:none;padding:0}h2{break-after:avoid}figure,tr{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="layout">
+<nav class="side" aria-label="Documentation">
+<a class="brand" href="user-guide.html">Agentorium</a>
+<ul class="pages"><li><a href="user-guide.html" aria-current="page">User guide</a></li><li><a href="technical.html">Technical documentation</a></li></ul>
+<ul class="toc"><li><a href="#1-before-you-start">1. Before you start</a></li>
+<li><a href="#2-install-and-start">2. Install and start</a><ul><li><a href="#21-the-setup-wizard">2.1 The setup wizard</a></li></ul></li>
+<li><a href="#3-your-first-task">3. Your first task</a></li>
+<li><a href="#4-the-dashboard">4. The dashboard</a><ul><li><a href="#41-top-bar">4.1 Top bar</a></li><li><a href="#42-agent-status">4.2 Agent status</a></li><li><a href="#43-three-views">4.3 Three views</a></li><li><a href="#44-right-hand-panel">4.4 Right-hand panel</a></li><li><a href="#45-keyboard-shortcuts">4.5 Keyboard shortcuts</a></li></ul></li>
+<li><a href="#5-working-with-several-agents">5. Working with several agents</a><ul><li><a href="#51-create-an-agent">5.1 Create an agent</a></li><li><a href="#52-create-a-whole-team">5.2 Create a whole team</a></li><li><a href="#53-let-agents-work-together">5.3 Let agents work together</a></li><li><a href="#54-permissions">5.4 Permissions</a></li></ul></li>
+<li><a href="#6-accounts-and-api-keys">6. Accounts and API keys</a><ul><li><a href="#61-subscription-accounts">6.1 Subscription accounts</a></li><li><a href="#62-api-keys">6.2 API keys</a></li></ul></li>
+<li><a href="#7-models-and-fallbacks">7. Models and fallbacks</a><ul><li><a href="#71-claude-app-mode">7.1 Claude app mode</a></li></ul></li>
+<li><a href="#8-updates">8. Updates</a></li>
+<li><a href="#9-privacy-and-safety">9. Privacy and safety</a></li>
+<li><a href="#10-troubleshooting">10. Troubleshooting</a></li>
+<li><a href="#11-glossary">11. Glossary</a></li></ul>
+</nav>
+<main id="content">
+<h1 id="agentorium-user-guide">Agentorium user guide</h1>
+<p>Agentorium is a control center for running a team of Claude Code agents on your own Windows 11 PC. You connect your subscriptions and API keys once, then create agents, give them tasks, watch them work, and approve or deny what they want to do.</p>
+<p>This guide is for people who use the app. If you want to know how it works inside, call its API or change the code, read the <a href="technical.html">technical documentation</a>.</p>
+<figure><img src="../screenshots/dashboard.png" alt="The dashboard: agent tree on the left, live chat and activity on the right" loading="lazy"><figcaption>The dashboard: agent tree on the left, live chat and activity on the right</figcaption></figure>
+<h2 id="1-before-you-start">1. Before you start</h2>
+<p>You need:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Requirement</th><th scope="col">Why</th></tr></thead><tbody><tr><td>Windows 11, 64-bit</td><td>The app is built and tested for it.</td></tr><tr><td>Python 3.12 or newer, on <code>PATH</code></td><td>Runs the app from source.</td></tr><tr><td>An internet connection</td><td>Agents talk to AI models online.</td></tr><tr><td>At least one AI account or API key</td><td>A Claude, ChatGPT or Google subscription, or a key from a provider such as Groq or OpenRouter.</td></tr></tbody></table></div>
+<p>Everything else (Git, Node.js, Claude Code, the model router and the account proxy) can be installed by the setup wizard. The wizard uses <code>winget</code>, which is part of Windows 11.</p>
+<blockquote><p><strong>Cost:</strong> Agentorium itself is free, but the models may not be. Requests to a paid API key are billed by that provider, and subscription accounts have their own limits.</p></blockquote>
+<h2 id="2-install-and-start">2. Install and start</h2>
+<p>Download the project and start it:</p>
+<pre tabindex="0"><code>git clone https://github.com/Bozsogiiiiii/MultiAgent-GUI.git
+cd MultiAgent-GUI
+.\start.bat</code></pre>
+<p>Your browser opens at <code>http://127.0.0.1:8787</code>. The address works only on your own computer.</p>
+<p>There are three ways to start the app:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Start with</th><th scope="col">What you get</th></tr></thead><tbody><tr><td><code>start.bat</code></td><td>The app in your browser. The simplest choice.</td></tr><tr><td><code>app.bat</code></td><td>The app in its own window. Needs <code>pip install pywebview</code> once.</td></tr><tr><td><code>Agentorium.exe</code></td><td>The app in its own window, as one file. You <a href="technical.html#102-building-the-desktop-app">build it yourself</a>; it is not part of the download.</td></tr></tbody></table></div>
+<h3 id="21-the-setup-wizard">2.1 The setup wizard</h3>
+<p>On the first start, a six-step wizard opens:</p>
+<ol><li><strong>Welcome.</strong> Choose your language.</li><li><strong>GitHub sign-in.</strong> Needed for updates and error reports. The app shows a code; enter it on the GitHub page.</li><li><strong>Required programs.</strong> Programs you already have are ticked. Press <strong>Install missing programs</strong> for the rest. Windows may ask for permission.</li><li><strong>Connect a model account.</strong> Sign in with a subscription or enter an API key. You need at least one.</li><li><strong>Project folder.</strong> The folder your agents will work in.</li><li><strong>Done.</strong></li></ol>
+<figure><img src="../screenshots/setup-wizard.png" alt="Step 3 of the setup wizard lists the required programs" loading="lazy"><figcaption>Step 3 of the setup wizard lists the required programs</figcaption></figure>
+<p>You can run the wizard again at any time from <strong>Settings → Updates &amp; GitHub → Setup wizard</strong>.</p>
+<h2 id="3-your-first-task">3. Your first task</h2>
+<ol><li>Check the folder in the top left corner. If it is not the project you want, type the path and press <strong>Set project</strong>.</li><li>Find the <strong>Project Manager</strong> card. This agent always exists.</li><li>Write a task in the field on the card, for example <em>“Read the README and tell me what this project does.”</em></li><li>Press <strong>Send</strong>. The status changes to <strong>Running</strong>, and the answer appears in the chat on the right.</li><li>If a red bar appears, the agent is asking for permission. Read what it wants to do, then press <strong>Approve</strong> or <strong>Deny</strong>.</li></ol>
+<p>To end a task early, press <strong>Stop</strong>, which replaces <strong>Send</strong> while an agent is working. Changes the agent has already made to your files stay.</p>
+<blockquote><p><strong>Tip:</strong> <strong>Start demo swarm</strong> shows simulated agents at work. It uses no account and costs nothing.</p></blockquote>
+<h2 id="4-the-dashboard">4. The dashboard</h2>
+<h3 id="41-top-bar">4.1 Top bar</h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Item</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><strong>Dashboard / Agent Designer</strong></td><td>Switches between the two main tabs.</td></tr><tr><td>Language</td><td>English, Magyar, Deutsch, Español or Français.</td></tr><tr><td><strong>Settings</strong></td><td>Accounts, API keys, models and updates.</td></tr><tr><td><strong>Set project</strong></td><td>Changes the folder the agents work in.</td></tr><tr><td><strong>New agent</strong></td><td>Creates an agent.</td></tr><tr><td><strong>Clear session</strong></td><td>Removes all agents, permission requests and activity, after asking you.</td></tr><tr><td>Provider pool</td><td>Shows which services are ready. Press <strong>+9 more</strong> to see all of them.</td></tr></tbody></table></div>
+<blockquote><p><strong>Before you press Clear session,</strong> stop agents that are still running. Clearing the list does not reliably end their work in the background.</p></blockquote>
+<h3 id="42-agent-status">4.2 Agent status</h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Status</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><strong>Waiting</strong></td><td>Ready for a task.</td></tr><tr><td><strong>Running</strong></td><td>Working on a task.</td></tr><tr><td><strong>Blocked</strong></td><td>Waiting for your permission.</td></tr><tr><td><strong>Completed</strong></td><td>A subagent has finished.</td></tr></tbody></table></div>
+<h3 id="43-three-views">4.3 Three views</h3>
+<ul><li><strong>Normal</strong> shows the agents as a tree, with a message field on every card.</li><li><strong>Office 3D</strong> shows them in a 3D office. Drag to turn the camera, scroll to zoom.</li><li><strong>Office 2D</strong> shows a pixel-art office. Click a desk to talk to that agent.</li></ul>
+<figure><img src="../screenshots/office-2d.png" alt="Office 2D: each agent has a desk" loading="lazy"><figcaption>Office 2D: each agent has a desk</figcaption></figure>
+<h3 id="44-right-hand-panel">4.4 Right-hand panel</h3>
+<p>The upper part is the chat with the selected agent. The lower part shows <strong>Live activity</strong> (everything that has happened, newest first), <strong>Git worktrees</strong> (separate working copies of your project), or both.</p>
+<h3 id="45-keyboard-shortcuts">4.5 Keyboard shortcuts</h3>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead><tbody><tr><td><code>Ctrl+1</code> / <code>Ctrl+2</code></td><td>Dashboard / Agent Designer</td></tr><tr><td><code>Alt+1</code> / <code>Alt+2</code> / <code>Alt+3</code></td><td>Normal / Office 3D / Office 2D</td></tr><tr><td><code>Enter</code></td><td>Send the message</td></tr><tr><td><code>Esc</code></td><td>Close the open window</td></tr></tbody></table></div>
+<h2 id="5-working-with-several-agents">5. Working with several agents</h2>
+<h3 id="51-create-an-agent">5.1 Create an agent</h3>
+<p>Press <strong>New agent</strong> and fill in:</p>
+<ul><li><strong>Name and role</strong>, for example “Tester” and “Writes and runs tests”. The role tells the agent what it is responsible for.</li><li><strong>Parent agent</strong>, which decides where it appears in the tree.</li><li><strong>Primary model</strong> and up to three <strong>fallback models</strong>. See <a href="#7-models-and-fallbacks">Models and fallbacks</a>.</li></ul>
+<h3 id="52-create-a-whole-team">5.2 Create a whole team</h3>
+<p>The <strong>Agent Designer</strong> tab has team presets that create several agents at once. The visual designer on the same tab is an optional extra; without it, you see a placeholder page and the presets still work.</p>
+<p>You can also just ask the Project Manager: <em>“Create a team of three: a tech lead, a frontend developer and a tester. Choose suitable models.”</em></p>
+<h3 id="53-let-agents-work-together">5.3 Let agents work together</h3>
+<p>Agents can see each other, read each other's messages and hand over tasks. For example:</p>
+<ul><li><em>“Which agents are here, and what are they doing?”</em></li><li><em>“Ask the Backend Engineer for its plan and summarize it.”</em></li><li><em>“Send the finished code to the Tester and wait for the result.”</em></li></ul>
+<p>Stopping an agent does not stop other agents it has given work to. Stop those on their own cards.</p>
+<h3 id="54-permissions">5.4 Permissions</h3>
+<p>When an agent wants to do something that needs approval, such as running a command or changing a file, it waits and the red bar shows the details. If you do not recognize the command, deny it and ask the agent to explain.</p>
+<p>Permission requests reach the app through Claude Code hooks. If they never appear, install the hooks once:</p>
+<pre tabindex="0"><code>.\scripts\install-hooks.ps1</code></pre>
+<p>This makes a backup of your Claude Code settings first. Add <code>-DryRun</code> to see the changes without making them, or <code>-Uninstall</code> to remove the hooks.</p>
+<h2 id="6-accounts-and-api-keys">6. Accounts and API keys</h2>
+<h3 id="61-subscription-accounts">6.1 Subscription accounts</h3>
+<p>Open <strong>Settings → Accounts</strong> and press <strong>+ New account</strong>. You can connect Claude, Codex (ChatGPT), Google Ultra, Antigravity, xAI, Copilot, Kimi, Devin and Meta accounts, and more than one of each.</p>
+<figure><img src="../screenshots/settings-accounts.png" alt="The Accounts tab with usage meters for each account" loading="lazy"><figcaption>The Accounts tab with usage meters for each account</figcaption></figure>
+<p>Choose how to sign in:</p>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Method</th><th scope="col">When to use it</th></tr></thead><tbody><tr><td>Browser</td><td>Your first account of a kind.</td></tr><tr><td>No browser (link)</td><td>A second account of the same kind. Open the link in a <strong>private window</strong>; otherwise the browser signs in to the first account again.</td></tr><tr><td>Device code</td><td>Several Codex accounts.</td></tr></tbody></table></div>
+<p>The bars show how much of each limit is left. Press <strong>Refresh quotas</strong> to update them; otherwise they can be up to two minutes old.</p>
+<blockquote><p><strong>Check the terms:</strong> whether you may use a subscription through other tools, or use several accounts together, is up to each provider.</p></blockquote>
+<h3 id="62-api-keys">6.2 API keys</h3>
+<p>Open <strong>Settings → API</strong> and press <strong>+ Add</strong>. Choose a provider, paste the key and save.</p>
+<figure><img src="../screenshots/settings-api.png" alt="The API tab with price labels and usage" loading="lazy"><figcaption>The API tab with price labels and usage</figcaption></figure>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Label</th><th scope="col">Providers</th></tr></thead><tbody><tr><td><strong>Free</strong></td><td>Cerebras, Google AI Studio (Gemini), Groq, NVIDIA NIM, GitHub Models</td></tr><tr><td><strong>Free / paid</strong></td><td>OpenRouter (models ending in <code>:free</code> are free), Modal vLLM (your own server)</td></tr><tr><td><strong>Paid</strong></td><td>OpenCode Go, Mistral AI, DeepSeek, OpenAI, Anthropic, xAI, Together AI, Fireworks AI</td></tr><tr><td><strong>Custom</strong></td><td>Any other service that is compatible with the OpenAI API</td></tr></tbody></table></div>
+<p>The labels are a guide, not a price list. Providers can change their prices and free limits at any time.</p>
+<p>Keys are stored in the <code>.env</code> file on your computer. The app shows them only in masked form. If you change a provider's address to a different host, you must enter the key again.</p>
+<h2 id="7-models-and-fallbacks">7. Models and fallbacks</h2>
+<p>Every agent has a <strong>primary model</strong> and up to three <strong>fallbacks</strong>. If the primary model fails before the agent has done anything, the app tries the next one automatically and tells you in the chat.</p>
+<p>If the agent has already used a tool, the app does <strong>not</strong> switch. Repeating the task could, for example, run the same command twice. In that case, check what was done and send a new message.</p>
+<p>Set models in two places:</p>
+<ul><li><strong>For one agent:</strong> press <strong>Model</strong> on its card.</li><li><strong>For the Project Manager and as the general default:</strong> <strong>Settings → Routing &amp; models</strong>, then <strong>Save &amp; apply to CCR</strong>.</li></ul>
+<figure><img src="../screenshots/settings-routing.png" alt="Routing and models: primary, thinking, background and fallback models" loading="lazy"><figcaption>Routing and models: primary, thinking, background and fallback models</figcaption></figure>
+<p><strong>How to choose:</strong> use your strongest model as primary, and put a different <em>provider</em> or a second <em>account</em> in the first fallback. A fallback from the same account hits the same limit.</p>
+<h3 id="71-claude-app-mode">7.1 Claude app mode</h3>
+<p>The same tab decides which models your normal Claude Desktop app and <code>claude</code> command show:</p>
+<ul><li><strong>Original Claude</strong>: Anthropic's built-in models. Agentorium still uses all your accounts.</li><li><strong>CCR 3P Gateway</strong>: all models connected in Agentorium.</li></ul>
+<p>After changing it, close Claude Desktop completely, including the tray icon, and open it again.</p>
+<h2 id="8-updates">8. Updates</h2>
+<p>The app looks for a new version at every start and then every 6 hours. By default it downloads, installs and restarts by itself, but waits while an agent is working. Change this in <strong>Settings → Updates &amp; GitHub</strong>.</p>
+<figure><img src="../screenshots/settings-updates.png" alt="Update settings" loading="lazy"><figcaption>Update settings</figcaption></figure>
+<p>Your keys, accounts, agents and settings are kept. If you use a Git clone and have changed files in it, the app does not update; it leaves your changes alone.</p>
+<h2 id="9-privacy-and-safety">9. Privacy and safety</h2>
+<ul><li><strong>Everything runs on your computer.</strong> The app cannot be opened from other devices.</li><li><strong>Your prompts go to the model provider you choose.</strong> So do the files that an agent reads for the task.</li><li><strong>GitHub sign-in</strong> asks for the <code>public_repo</code> permission, which allows writing to your public repositories. The app uses it to get updates and send error reports. The sign-in is stored encrypted on your computer.</li><li><strong>Error reports are never sent automatically.</strong> You press <strong>Report error</strong>, read the text, and send it. With GitHub sign-in the report becomes a <strong>public issue under your GitHub name</strong>. Keys, e-mail addresses and user names are removed automatically, but not always perfectly, so read it first.</li><li><strong>Be careful with projects you do not trust.</strong> Text in their files can try to give instructions to your agents.</li></ul>
+<p>Never share the <code>.env</code> file or the <code>.auth</code> folder. They hold your keys and sign-ins.</p>
+<h2 id="10-troubleshooting">10. Troubleshooting</h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Problem</th><th scope="col">What to do</th></tr></thead><tbody><tr><td>The page does not open</td><td>Check that the <code>start.bat</code> window is still open. If port <code>8787</code> is in use, close the other copy of the app.</td></tr><tr><td><code>app.bat</code> closes immediately</td><td>Run <code>pip install pywebview</code>, or use <code>start.bat</code>.</td></tr><tr><td>An agent does not answer</td><td>Look at the last chat message. Press <strong>Stop</strong>, choose another model and try again.</td></tr><tr><td>Error <code>429</code></td><td>The model's limit has been reached. Wait, or add a fallback from another provider.</td></tr><tr><td>Error <code>413</code></td><td>The request is too large for this model, which is common with free Groq models. Choose a model with a larger limit.</td></tr><tr><td>Error <code>401</code> or <code>403</code></td><td>The key or sign-in is not valid. Enter it again in Settings.</td></tr><tr><td>Error <code>402</code></td><td>The provider needs a payment or credit.</td></tr><tr><td>“No answer in time”</td><td>Press <strong>Sync CCR</strong> in Settings. If that does not help, run <code>ccr stop</code>, then <code>ccr start</code>.</td></tr><tr><td>A second account replaced the first</td><td>Sign in again with the link method, in a private window.</td></tr><tr><td>Claude Desktop does not show its own models</td><td><strong>Settings → Routing &amp; models → Original Claude</strong>, then restart Claude Desktop completely.</td></tr><tr><td>Permission requests do not appear</td><td>Install the hooks, see <a href="#54-permissions">Permissions</a>.</td></tr><tr><td>The desktop icon still says “Claude Mission Control”</td><td>That was the app's old name. Delete the old shortcut and <code>ClaudeMissionControl.exe</code>, then make a shortcut to <code>Agentorium.exe</code>.</td></tr></tbody></table></div>
+<p>If nothing helps, open <strong>Settings → Updates &amp; GitHub → Open log folder</strong>. The file <code>agentorium.log</code> shows what happened. You can also press <strong>Report error</strong> next to an error message.</p>
+<h2 id="11-glossary">11. Glossary</h2>
+<div class="table" tabindex="0"><table><thead><tr><th scope="col">Term</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td>Agent</td><td>One Claude Code session with its own name, role, model and chat.</td></tr><tr><td>CCR</td><td>Claude Code Router, the local program that sends each request to the chosen model.</td></tr><tr><td>CLIProxyAPI</td><td>The local program that lets the router use your subscription accounts.</td></tr><tr><td>Fallback</td><td>A model that is tried when the one before it fails.</td></tr><tr><td>Hook</td><td>A Claude Code feature that tells Agentorium what an agent is doing.</td></tr><tr><td>MCP</td><td>The protocol agents use to reach Agentorium's tools and each other.</td></tr><tr><td>Pool</td><td>Several accounts of the same kind used in turn.</td></tr><tr><td>Worktree</td><td>A separate working copy of a Git project, so agents do not overwrite each other's files.</td></tr></tbody></table></div>
+</main>
+</div>
+<script>
+const links=new Map([...document.querySelectorAll('.toc a')].map(a=>[a.hash.slice(1),a]));
+const seen=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){links.forEach(a=>a.removeAttribute('aria-current'));links.get(e.target.id)?.setAttribute('aria-current','true')}},{rootMargin:'0px 0px -75% 0px'});
+document.querySelectorAll('h2[id],h3[id]').forEach(h=>seen.observe(h));
+</script>
+</body>
+</html>
