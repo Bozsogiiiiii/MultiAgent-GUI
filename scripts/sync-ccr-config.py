@@ -52,14 +52,14 @@ def _load_dotenv() -> None:
     if not env_path.is_file():
         return
     try:
-        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        for raw_line in env_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)
             key = key.strip()
             val = val.strip().strip('"').strip("'")
-            if key and key not in os.environ:
+            if key and "\0" not in line and key not in os.environ:
                 os.environ[key] = val
     except OSError:
         pass
@@ -129,12 +129,79 @@ def _has_cliproxy_oauth_tokens(auth_dir: Path = CLIPROXY_AUTH_DIR) -> bool:
     return False
 
 
+def _env_port(name: str, default: int) -> int:
+    try:
+        port = int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+    return port if 0 < port < 65536 else default
+
+
+def _any_enabled_route(providers: list[dict], default: str) -> str:
+    for p in providers:
+        models = p.get("models")
+        if p.get("enabled", True) and isinstance(models, list) and models:
+            return f"{p.get('name', '')},{models[0]}"
+    return default
+
+
 def _pick_first_enabled(candidates: list[str], enabled_names: set[str], fallback: str) -> str:
     for entry in candidates:
         provider = entry.split(",", 1)[0].strip()
         if provider in enabled_names:
             return entry
     return fallback
+
+
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+
+
+def _read_app_config(db_path: Path) -> dict | None:
+    con = sqlite3.connect(str(db_path))
+    try:
+        row = con.execute("SELECT value_json FROM app_config WHERE key = 'default'").fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else None
+
+
+def _backup_db(db_path: Path) -> None:
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    source = sqlite3.connect(str(db_path))
+    try:
+        target = sqlite3.connect(str(db_path.with_name(f"{db_path.name}.agentorium-{stamp}.bak")))
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+    finally:
+        source.close()
+    for old in sorted(db_path.parent.glob(f"{db_path.name}.agentorium-*.bak"))[:-5]:
+        old.unlink(missing_ok=True)
+
+
+def _custom_provider_names() -> set[str]:
+    data = _read_json(REPO_ROOT / "data" / "custom_api_providers.json")
+    entries = data.get("entries") if isinstance(data, dict) else None
+    return {
+        str(e.get("name") or e.get("provider_id") or "").strip()
+        for e in (entries if isinstance(entries, list) else [])
+        if isinstance(e, dict)
+    } - {""}
+
+
+def _merge_providers(current: list[dict], managed: list[dict], owned: set[str]) -> list[dict]:
+    by_name = {str(p.get("name", "")).strip(): p for p in current}
+    merged = [{**by_name.get(str(p.get("name", "")).strip(), {}), **p} for p in managed]
+    taken = {str(p.get("name", "")).strip() for p in managed}
+    for name, provider in by_name.items():
+        if name not in taken and name not in owned:
+            merged.append(provider)
+    return merged
 
 
 def main() -> int:
@@ -149,15 +216,15 @@ def main() -> int:
     with CCR_CONFIG_JSON.open("r", encoding="utf-8") as f:
         repo_cfg = json.load(f)
 
-    cliproxy_port = int(os.environ.get("CLIPROXY_PORT", "8317") or "8317")
+    cliproxy_port = _env_port("CLIPROXY_PORT", 8317)
     cliproxy_key = os.environ.get("CLIPROXY_API_KEY", "").strip() or "cliproxy-local-key"
-    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
+    ccr_port = _env_port("CCR_PORT", 3456)
     modal_url = os.environ.get("MODAL_VLLM_URL", "").strip()
     modal_key = os.environ.get("MODAL_VLLM_API_KEY", "").strip()
 
     cliproxy_live_models = _fetch_cliproxy_models(cliproxy_port, cliproxy_key)
     if cliproxy_live_models:
-        dated_claude_re = re.compile(r"^(?:[^/]+/)?claude-.*-202[45]\d{4}$", re.IGNORECASE)
+        dated_claude_re = re.compile(r"^(?:[^/]+/)?claude-.*-202\d{5}$", re.IGNORECASE)
         has_nondated_claude = any(
             "claude" in m.lower() and not dated_claude_re.match(m)
             for m in cliproxy_live_models
@@ -214,7 +281,8 @@ def main() -> int:
                 cname = str(ce.get("name") or ce.get("provider_id") or "").strip()
                 c_url = str(ce.get("api_base_url") or "").strip()
                 c_env = str(ce.get("env_key") or "").strip()
-                c_models = [str(m).strip() for m in (ce.get("models") or []) if str(m).strip()]
+                raw_models = ce.get("models")
+                c_models = [str(m).strip() for m in (raw_models if isinstance(raw_models, list) else []) if str(m).strip()]
                 c_key = os.environ.get(c_env, "").strip() if c_env else ""
                 if (
                     cname
@@ -232,8 +300,34 @@ def main() -> int:
                     })
                     existing_names.add(cname)
 
-    enabled_names = {str(p["name"]).strip() for p in providers if p.get("enabled")}
+    cfg = _read_app_config(db_path)
+    if cfg is None:
+        return 0
+    original = json.dumps(cfg, sort_keys=True)
+
+    manifest_path = REPO_ROOT / "data" / "ccr_managed_providers.json"
+    manifest = _read_json(manifest_path)
+    previous = {str(n) for n in manifest} if isinstance(manifest, list) else None
+    repo_names = {str(p.get("name", "")).strip() for p in repo_cfg.get("Providers", [])}
+    custom_names = _custom_provider_names()
+    managed_names = {str(p.get("name", "")).strip() for p in providers}
+    current = [p for p in (cfg.get("Providers") or []) if isinstance(p, dict)]
+    if previous is None:
+        previous = {
+            str(p.get("name", "")).strip()
+            for p in current
+            if re.match(r"^custom_.+_[0-9a-f]{4}$", str(p.get("name", "")).strip())
+        }
+    providers = _merge_providers(current, providers, previous | repo_names | custom_names)
+
+    enabled_names = {str(p.get("name", "")).strip() for p in providers if p.get("enabled", True)}
     repo_router = repo_cfg.get("Router") if isinstance(repo_cfg.get("Router"), dict) else {}
+
+    spare_route = _any_enabled_route(providers, "cliproxy,claude-sonnet-4-5")
+
+    def _repo_route(key: str, other: str) -> str:
+        route = str(repo_router.get(key) or "").strip()
+        return route if route.split(",", 1)[0].strip() in enabled_names else other
 
     if has_oauth:
         cliproxy_models = next(
@@ -268,23 +362,23 @@ def main() -> int:
             default_route = _pick_first_enabled(
                 DEFAULT_CANDIDATES,
                 enabled_names,
-                str(repo_router.get("default") or "cliproxy,claude-sonnet-4-5"),
+                _repo_route("default", spare_route),
             )
             think_route = _pick_first_enabled(
                 THINK_CANDIDATES,
                 enabled_names,
-                str(repo_router.get("think") or default_route),
+                _repo_route("think", default_route),
             )
     else:
         default_route = _pick_first_enabled(
             DEFAULT_CANDIDATES,
             enabled_names,
-            str(repo_router.get("default") or "cliproxy,claude-sonnet-4-5"),
+            _repo_route("default", spare_route),
         )
         think_route = _pick_first_enabled(
             THINK_CANDIDATES,
             enabled_names,
-            str(repo_router.get("think") or default_route),
+            _repo_route("think", default_route),
         )
 
     repo_bg = str(repo_router.get("background") or "").strip()
@@ -349,59 +443,62 @@ def main() -> int:
             if custom_fbs:
                 fallback_models = custom_fbs
 
-    con = sqlite3.connect(str(db_path))
-    try:
-        cur = con.cursor()
-        row = cur.execute("SELECT value_json FROM app_config WHERE key = 'default'").fetchone()
-        if not row:
-            return 0
-        cfg = json.loads(row[0])
-        cfg["Providers"] = providers
-        cfg["HOST"] = "127.0.0.1"
-        cfg["PORT"] = ccr_port
-        cfg["gateway"] = {"enabled": True, "host": "127.0.0.1", "port": ccr_port}
-        cfg["routerEndpoint"] = f"http://127.0.0.1:{ccr_port}"
+    cfg["Providers"] = providers
+    cfg["HOST"] = "127.0.0.1"
+    cfg["PORT"] = ccr_port
+    cfg["gateway"] = {"enabled": True, "host": "127.0.0.1", "port": ccr_port}
+    cfg["routerEndpoint"] = f"http://127.0.0.1:{ccr_port}"
 
-        if claude_app_mode in ("native", "ccr_3p"):
-            want_ccr_takeover = (claude_app_mode == "ccr_3p")
-            prof = cfg.get("profile")
-            if isinstance(prof, dict):
-                cc_block = prof.get("claudeCode")
-                if isinstance(cc_block, dict):
-                    cc_block["enabled"] = want_ccr_takeover
-                prof_list = prof.get("profiles")
-                if isinstance(prof_list, list):
-                    for pe in prof_list:
-                        if isinstance(pe, dict) and pe.get("agent") == "claude-code":
-                            pe["enabled"] = want_ccr_takeover
-                cfg["profile"] = prof
+    if claude_app_mode in ("native", "ccr_3p"):
+        want_ccr_takeover = (claude_app_mode == "ccr_3p")
+        prof = cfg.get("profile")
+        if isinstance(prof, dict):
+            cc_block = prof.get("claudeCode")
+            if isinstance(cc_block, dict):
+                cc_block["enabled"] = want_ccr_takeover
+            prof_list = prof.get("profiles")
+            if isinstance(prof_list, list):
+                for pe in prof_list:
+                    if isinstance(pe, dict) and pe.get("agent") == "claude-code":
+                        pe["enabled"] = want_ccr_takeover
+            cfg["profile"] = prof
 
-        router = cfg.get("Router") or {}
-        router["default"] = default_route
-        router["think"] = think_route
-        router["background"] = bg_route
-        router["longContext"] = long_route
-        router["longContextThreshold"] = int(repo_router.get("longContextThreshold") or 60000)
-        router["webSearch"] = web_route
-        router.setdefault("builtInRules", {"claude-code": {"enabled": True}, "codex": {"enabled": True}})
-        router["fallback"] = {
-            "mode": "on",
-            "models": fallback_models,
-            "retryCount": 1,
-        }
-        router.setdefault("rules", [])
-        cfg["Router"] = router
+    router = cfg.get("Router") or {}
+    router["default"] = default_route
+    router["think"] = think_route
+    router["background"] = bg_route
+    router["longContext"] = long_route
+    router["longContextThreshold"] = int(repo_router.get("longContextThreshold") or 60000)
+    router["webSearch"] = web_route
+    router.setdefault("builtInRules", {"claude-code": {"enabled": True}, "codex": {"enabled": True}})
+    router["fallback"] = {
+        "mode": "on",
+        "models": fallback_models,
+        "retryCount": 1,
+    }
+    router.setdefault("rules", [])
+    cfg["Router"] = router
 
+    if json.dumps(cfg, sort_keys=True) != original:
+        _backup_db(db_path)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-        cur.execute(
-            "UPDATE app_config SET value_json = ?, updated_at = ? WHERE key = 'default'",
-            (json.dumps(cfg), now),
-        )
-        con.commit()
-    finally:
-        con.close()
+        con = sqlite3.connect(str(db_path))
+        try:
+            con.execute(
+                "UPDATE app_config SET value_json = ?, updated_at = ? WHERE key = 'default'",
+                (json.dumps(cfg), now),
+            )
+            con.commit()
+        finally:
+            con.close()
 
-    enabled = [p["name"] for p in providers if p.get("enabled")]
+    try:
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(sorted(managed_names)), encoding="utf-8")
+    except OSError:
+        pass
+
+    enabled = [str(p.get("name", "")) for p in providers if p.get("enabled", True)]
     print(
         f"[ccr-sync] Synced {len(providers)} providers into config.sqlite "
         f"(enabled: {', '.join(enabled)})"

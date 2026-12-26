@@ -27,6 +27,7 @@ Write-Host "[build] Building Agentorium.exe via PyInstaller..." -ForegroundColor
     --collect-all webview `
     --hidden-import sqlite3 `
     --hidden-import zipfile `
+    --hidden-import winreg `
     --hidden-import http.server `
     --hidden-import mimetypes `
     --hidden-import queue `

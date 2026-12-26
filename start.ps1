@@ -15,7 +15,22 @@ $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
 $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
 $env:Path = "$machinePath;$userPath"
 
-# Load .env if present
+$pythonOk = $false
+if (Get-Command python -CommandType Application -ErrorAction SilentlyContinue) {
+    try {
+        $probe = & python -c "print('ok')"
+        $pythonOk = ($LASTEXITCODE -eq 0 -and $probe -eq "ok")
+    } catch {
+        $pythonOk = $false
+    }
+}
+if (-not $pythonOk) {
+    Write-Host "[error] Python was not found." -ForegroundColor Red
+    Write-Host "Install it with:  winget install -e --id Python.Python.3.12"
+    Write-Host "or from https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), then run start.ps1 again."
+    exit 1
+}
+
 $envFile = Join-Path $RepoRoot ".env"
 if (Test-Path $envFile) {
     Get-Content $envFile | ForEach-Object {

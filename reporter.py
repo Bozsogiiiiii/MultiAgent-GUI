@@ -50,10 +50,10 @@ def build_report(error: str, model: str, provider: str, version: str, note: str 
         "Hibakód: {code} — {title}".format(**errorcodes.classify(error)),
         "",
         "Hiba:",
-        error.strip()[:1000],
+        redact(error.strip())[:1000],
     ]
     if note.strip():
-        lines += ["", "Megjegyzés:", note.strip()[:500]]
+        lines += ["", "Megjegyzés:", redact(note.strip())[:500]]
     problems = applog.recent_problems(8)
     if problems:
         lines += ["", "Utolsó naplózott hibák:", *problems]
