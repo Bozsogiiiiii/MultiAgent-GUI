@@ -1,6 +1,9 @@
 import * as THREE from './vendor/three/three.module.js';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
 
+const tr = (key, params) => (window.I18N ? window.I18N.t(key, params) : key);
+const trOr = (key, fallback) => (window.I18N && window.I18N.has(key) ? tr(key) : fallback);
+
 (() => {
   'use strict';
 
@@ -529,7 +532,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       g.fillStyle = '#ffffff';
       g.font = 'bold 16px ui-monospace, Menlo, monospace';
       g.textAlign = 'center';
-      g.fillText('LEAD', 256, 100);
+      g.fillText(tr('office.lead'), 256, 100);
       g.textAlign = 'left';
 
       g.strokeStyle = '#475569';
@@ -554,10 +557,10 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       g.font = 'bold 24px ui-monospace, Menlo, monospace';
       const items = [
-        { label: `RUN ${counts.running}`, col: '#059669', x: 26 },
-        { label: `BLK ${counts.blocked}`, col: counts.blocked > 0 ? '#dc2626' : '#64748b', x: 152 },
-        { label: `DONE ${counts.completed}`, col: '#0284c7', x: 278 },
-        { label: `TOT ${counts.total}`, col: '#334155', x: 406 },
+        { label: tr('office.boardRun', { count: counts.running }), col: '#059669', x: 26 },
+        { label: tr('office.boardBlocked', { count: counts.blocked }), col: counts.blocked > 0 ? '#dc2626' : '#64748b', x: 152 },
+        { label: tr('office.boardDone', { count: counts.completed }), col: '#0284c7', x: 278 },
+        { label: tr('office.boardTotal', { count: counts.total }), col: '#334155', x: 406 },
       ];
       for (const it of items) {
         g.fillStyle = it.col;
@@ -1764,10 +1767,10 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       legendEl.replaceChildren();
       const entries = [
-        { dot: '#34d399', label: `Run ${c.running}` },
-        { dot: '#38bdf8', label: `Wait ${c.waiting}` },
-        { dot: '#f87171', label: `Block ${c.blocked}` },
-        { dot: '#4ade80', label: `Done ${c.completed}` },
+        { dot: '#34d399', label: tr('office.legendRun', { count: c.running }) },
+        { dot: '#38bdf8', label: tr('office.legendWait', { count: c.waiting }) },
+        { dot: '#f87171', label: tr('office.legendBlock', { count: c.blocked }) },
+        { dot: '#4ade80', label: tr('office.legendDone', { count: c.completed }) },
       ];
       for (const e of entries) {
         const span = document.createElement('span');
@@ -1780,7 +1783,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       }
       if (overflowEl) {
         if (overflowCount > 0) {
-          overflowEl.textContent = `+${overflowCount} overflow`;
+          overflowEl.textContent = tr('office.overflow', { count: overflowCount });
           overflowEl.style.display = 'inline-flex';
         } else {
           overflowEl.style.display = 'none';
@@ -1825,14 +1828,14 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         let subText = '';
         if (status === 'Blocked') {
           const perm = getPendingPermissions(agent.id)[0];
-          const toolName = perm?.tool_name || perm?.tool || agent.last_tool || 'Approval';
-          subText = `PERMISSION NEEDED: ${toolName}`;
+          const toolName = perm?.tool_name || perm?.tool || agent.last_tool || tr('office.approval');
+          subText = tr('office.permissionNeeded', { tool: toolName });
         } else if (status === 'Running') {
-          subText = agent.last_tool ? String(agent.last_tool).slice(0, 26) : 'Working…';
+          subText = agent.last_tool ? String(agent.last_tool).slice(0, 26) : tr('office.working');
         } else if (status === 'Completed') {
-          subText = '✓ Completed';
+          subText = tr('office.done');
         } else {
-          subText = 'Waiting';
+          subText = tr('status.waiting');
         }
         if (b.subEl.textContent !== subText) b.subEl.textContent = subText;
 
@@ -1885,7 +1888,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       };
 
       if (hoveredInfo.pickType === 'server') {
-        addLine('Provider Pool Rack', 'mo3d-tip-title');
+        addLine(tr('office.rackTitle'), 'mo3d-tip-title');
         for (const k of POOL_KEYS) {
           const info = state.pool?.[k];
           const st = info?.status || 'unconfigured';
@@ -1897,15 +1900,15 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
               : st === 'offline'
               ? '#f87171'
               : '#64748b';
-          addKV(info?.label || POOL_LABELS[k] || k, st, col);
+          addKV(info?.label || POOL_LABELS[k] || k, trOr(`pool.status.${st}`, st), col);
         }
       } else if (hoveredInfo.pickType === 'whiteboard') {
         const c = getCounts();
-        addLine('Mission Whiteboard', 'mo3d-tip-title');
-        addLine(state.projectDir || '(project not set)', 'mo3d-tip-sub');
-        addKV('Agents', String(c.total));
-        addKV('Running', String(c.running), '#34d399');
-        addKV('Blocked', String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
+        addLine(tr('office.whiteboard'), 'mo3d-tip-title');
+        addLine(state.projectDir || tr('office.notSet'), 'mo3d-tip-sub');
+        addKV(tr('office.agents'), String(c.total));
+        addKV(tr('status.running'), String(c.running), '#34d399');
+        addKV(tr('status.blocked'), String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
       } else if (hoveredInfo.pickType === 'desk') {
         const agent = getAgentAtSlot(hoveredInfo.slotIndex);
         if (!agent) {
@@ -1923,9 +1926,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
             : '#38bdf8';
         addLine(agent.name || agent.id, 'mo3d-tip-title');
         if (agent.role) addLine(agent.role, 'mo3d-tip-sub');
-        addKV('Model', `${agent.model || '—'} · ${agent.provider || '—'}`);
-        addKV('Status', st, stCol);
-        addKV('Tool', agent.last_tool || '—', '#fbbf24');
+        addKV(tr('common.model'), `${agent.model || '—'} · ${agent.provider || '—'}`);
+        addKV(tr('common.status'), trOr(`status.${st.toLowerCase()}`, st), stCol);
+        addKV(tr('common.tool'), agent.last_tool || '—', '#fbbf24');
       } else {
         tooltipEl.style.display = 'none';
         return;
@@ -2293,9 +2296,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         const fb = document.createElement('div');
         fb.className = 'mo3d-fallback';
         const title = document.createElement('strong');
-        title.textContent = '3D Office (WebGL) Unavailable';
+        title.textContent = tr('office.webglTitle');
         const desc = document.createElement('span');
-        desc.textContent = 'Your browser or WebView2 session could not create a WebGL context. Switch to Office 2D or Normal Mode.';
+        desc.textContent = tr('office.webglText');
         fb.appendChild(title);
         fb.appendChild(desc);
         rootEl.appendChild(fb);
@@ -2393,9 +2396,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         });
         return b;
       };
-      controlsBar.appendChild(mkBtn('Reset View', resetCamera));
-      controlsBar.appendChild(mkBtn('Focus Selected', () => focusAgent(state.selectedAgentId)));
-      controlsBar.appendChild(mkBtn('Top View', setTopView));
+      controlsBar.appendChild(mkBtn(tr('office.resetView'), resetCamera));
+      controlsBar.appendChild(mkBtn(tr('office.focusSelected'), () => focusAgent(state.selectedAgentId)));
+      controlsBar.appendChild(mkBtn(tr('office.topView'), setTopView));
       rootEl.appendChild(controlsBar);
 
       overflowEl = document.createElement('div');
@@ -2516,6 +2519,21 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       container = null;
       mounted = false;
     }
+
+    window.I18N?.onChange(() => {
+      lastLegendKey = '';
+      whiteboardRef.lastKey = '';
+      if (!mounted) return;
+      if (tooltipEl) tooltipEl.style.display = 'none';
+      if (controlsBar) {
+        const keys = ['office.resetView', 'office.focusSelected', 'office.topView'];
+        Array.from(controlsBar.querySelectorAll('button')).forEach((btn, i) => {
+          if (keys[i]) btn.textContent = tr(keys[i]);
+        });
+      }
+      updateWhiteboardTexture();
+      updateLegend();
+    });
 
     return {
       mount,

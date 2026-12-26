@@ -211,7 +211,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "list_available_models",
         "description": (
             "List configured OAuth accounts, round-robin pools, and API providers with "
-            "exact CCR route strings and pricing labels (Ingyenes / Fizetős) so you can "
+            "exact CCR route strings and pricing labels (Free / Paid) so you can "
             "pick real working models when spawning or configuring GUI agents."
         ),
         "inputSchema": {

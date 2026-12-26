@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Pixel Office — Agentorium</title>
+  <title data-i18n="office.title">Pixel Office — Agentorium</title>
   <style>
     :root {
       --bg: #080c16;
@@ -614,14 +614,14 @@
   </style>
 </head>
 <body>
-  <canvas id="officeCanvas" aria-label="Isometric Pixel Office view"></canvas>
+  <canvas id="officeCanvas" aria-label="Isometric pixel office view" data-i18n-aria-label="office.canvasLabel"></canvas>
   <div class="scanlines" aria-hidden="true"></div>
 
   <header class="hud-bar">
     <div class="hud-left">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span>Pixel Office</span>
+        <span data-i18n="office.brand">Pixel Office</span>
       </div>
       <span id="connPill" class="conn-pill">
         <span class="conn-dot"></span>
@@ -630,29 +630,28 @@
     </div>
 
     <div class="hud-stats" id="hudStats">
-      <span class="stat-chip running" title="Running agents"><span class="sq"></span><span id="statRunning">0</span> RUN</span>
-      <span class="stat-chip waiting" title="Waiting agents"><span class="sq"></span><span id="statWaiting">0</span> WAIT</span>
-      <span class="stat-chip blocked" id="chipBlocked" title="Blocked on PermissionRequest"><span class="sq"></span><span id="statBlocked">0</span> BLK</span>
-      <span class="stat-chip completed" title="Completed agents"><span class="sq"></span><span id="statCompleted">0</span> DONE</span>
+      <span class="stat-chip running" title="Running agents" data-i18n-title="office.runningTitle"><span class="sq"></span><span id="statRunning">0</span> <span data-i18n="office.chipRun">RUN</span></span>
+      <span class="stat-chip waiting" title="Waiting agents" data-i18n-title="office.waitingTitle"><span class="sq"></span><span id="statWaiting">0</span> <span data-i18n="office.chipWait">WAIT</span></span>
+      <span class="stat-chip blocked" id="chipBlocked" title="Blocked on a permission request" data-i18n-title="counter.blockedTitle"><span class="sq"></span><span id="statBlocked">0</span> <span data-i18n="office.chipBlocked">BLK</span></span>
+      <span class="stat-chip completed" title="Completed agents" data-i18n-title="office.completedTitle"><span class="sq"></span><span id="statCompleted">0</span> <span data-i18n="office.chipDone">DONE</span></span>
       <span class="stat-chip" id="statOverflow" style="display:none;color:#fde68a;border-color:#ca8a04;">+0</span>
     </div>
 
     <div class="hud-right">
-      <button id="demoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+      <button id="demoBtn" class="hud-btn primary" type="button">Start demo swarm</button>
       <a id="hqLink" class="hud-btn" href="/" style="display:none;">Agentorium</a>
     </div>
   </header>
 
   <section id="permStack" class="perm-stack" aria-live="polite"></section>
 
-  <!-- Floating Agent Inspector Card -->
-  <aside id="inspector" class="inspector" aria-label="Selected agent inspector">
+  <aside id="inspector" class="inspector" aria-label="Selected agent inspector" data-i18n-aria-label="office.inspector">
     <div class="insp-head">
       <div>
         <div id="inspName" class="insp-name">—</div>
         <div id="inspRole" class="insp-role">—</div>
       </div>
-      <button id="inspClose" class="insp-close" type="button" title="Close (Esc)">x</button>
+      <button id="inspClose" class="insp-close" type="button" title="Close (Esc)" data-i18n-title="office.closeTitle" aria-label="Close (Esc)" data-i18n-aria-label="office.closeTitle">x</button>
     </div>
 
     <div class="insp-badges">
@@ -661,11 +660,11 @@
     </div>
 
     <div class="insp-grid">
-      <span class="insp-k">Model</span>
+      <span class="insp-k" data-i18n="common.model">Model</span>
       <span id="inspModel" class="insp-v">—</span>
-      <span class="insp-k">Worktree</span>
+      <span class="insp-k" data-i18n="common.worktree">Worktree</span>
       <span id="inspWorktree" class="insp-v">—</span>
-      <span class="insp-k">Last Tool</span>
+      <span class="insp-k" data-i18n="common.lastTool">Last tool</span>
       <span id="inspTool" class="insp-v">—</span>
     </div>
 
@@ -674,8 +673,8 @@
     <div id="inspMsgs" class="insp-msgs"></div>
 
     <form id="inspForm" class="insp-form" autocomplete="off">
-      <input id="inspInput" class="insp-input" type="text" placeholder="Send prompt to agent..." maxlength="2000">
-      <button id="inspSend" class="hud-btn primary" type="submit">Send</button>
+      <input id="inspInput" class="insp-input" type="text" placeholder="Send a prompt to the agent…" data-i18n-placeholder="office.promptPlaceholder" aria-label="Send a prompt to the agent…" data-i18n-aria-label="office.promptPlaceholder" maxlength="2000">
+      <button id="inspSend" class="hud-btn primary" type="submit" data-i18n="common.send">Send</button>
     </form>
     <div id="inspFeedback" class="insp-feedback"></div>
   </aside>
@@ -683,13 +682,18 @@
   <div id="hoverTip" class="hover-tip" role="tooltip"></div>
 
   <div id="emptyBanner" class="empty-banner">
-    <span>Office desks are quiet.</span>
-    <button id="emptyDemoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+    <span data-i18n="office.emptyTitle">The office is quiet.</span>
+    <button id="emptyDemoBtn" class="hud-btn primary" type="button" data-i18n="demo.start">Start demo swarm</button>
   </div>
 
-  <!-- Bottom Hint -->
-  <div class="hud-hint">Click a desk to inspect &amp; prompt &bull; Hover server rack for Pool LEDs</div>
+  <div class="hud-hint" data-i18n="office.hint">Click a desk to inspect and prompt • Hover the server rack for pool LEDs</div>
 
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/locales/hu.js"></script>
+  <script src="/static/locales/de.js"></script>
+  <script src="/static/locales/es.js"></script>
+  <script src="/static/locales/fr.js"></script>
+  <script src="/static/i18n.js"></script>
   <script src="/static/office.js"></script>
 </body>
 </html>

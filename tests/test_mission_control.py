@@ -161,6 +161,7 @@ class TestStaticAndConfigs(unittest.TestCase):
             "applog.py",
             "errorcodes.py",
             "github_auth.py",
+            "onboarding.py",
             "configs/github.json",
             "configs/report.json",
             "VERSION",
@@ -1033,9 +1034,17 @@ class TestErrorCodes(unittest.TestCase):
             self.assertEqual(classify(text)["code"], code, text)
 
 
-class TestUpdater(unittest.TestCase):
-    """Auto-updater: version ordering and zip-update safety."""
+class TestOnboarding(unittest.TestCase):
+    def test_status_and_whitelist(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT))
+        import onboarding
 
+        ids = [c["id"] for c in onboarding.status()["components"]]
+        self.assertEqual(ids, ["python", "git", "node", "claude", "ccr", "cliproxy"])
+        self.assertFalse(onboarding.install("calc.exe")["ok"])
+
+
+class TestUpdater(unittest.TestCase):
     def setUp(self) -> None:
         import tempfile
 

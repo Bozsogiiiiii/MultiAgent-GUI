@@ -1,7 +1,9 @@
 (() => {
   'use strict';
 
-  // Virtual crisp pixel canvas geometry (2:1 isometric diorama)
+  const tr = (key, params) => window.I18N.t(key, params);
+  const trOr = (key, fallback) => (window.I18N.has(key) ? tr(key) : fallback);
+
   const VW = 560;
   const VH = 324;
   const TW = 32;
@@ -337,10 +339,10 @@
 
       legendEl.replaceChildren();
       const entries = [
-        { dot: '#34d399', label: `Run ${c.running}` },
-        { dot: '#38bdf8', label: `Wait ${c.waiting}` },
-        { dot: '#f87171', label: `Block ${c.blocked}` },
-        { dot: '#4ade80', label: `Done ${c.completed}` },
+        { dot: 'var(--emerald)', label: tr('office.legendRun', { count: c.running }) },
+        { dot: 'var(--accent)', label: tr('office.legendWait', { count: c.waiting }) },
+        { dot: 'var(--rose)', label: tr('office.legendBlock', { count: c.blocked }) },
+        { dot: 'var(--success-text)', label: tr('office.legendDone', { count: c.completed }) },
       ];
       for (const e of entries) {
         const span = document.createElement('span');
@@ -353,7 +355,7 @@
       }
       if (overflowEl) {
         if (overflowCount > 0) {
-          overflowEl.textContent = `+${overflowCount} overflow`;
+          overflowEl.textContent = tr('office.overflow', { count: overflowCount });
           overflowEl.style.display = 'inline-flex';
         } else {
           overflowEl.style.display = 'none';
@@ -1026,12 +1028,12 @@
         const p = iso(slot.gx, slot.gy, 0);
         if (!agent) {
           if (state.hoveredTarget?.type === 'desk' && state.hoveredTarget.slotIndex === i) {
-            drawPixelTag(p.x, p.y + 8, 'EMPTY', '#1e293b', '#475569', '#94a3b8');
+            drawPixelTag(p.x, p.y + 8, tr('office.empty'), '#1e293b', '#475569', '#94a3b8');
           }
           continue;
         }
         const status = getEffectiveStatus(agent);
-        const nameRaw = agent.name || agent.role || agent.id || 'Agent';
+        const nameRaw = agent.name || agent.role || agent.id || tr('common.agent');
         const shortName = nameRaw.length > 10 ? nameRaw.slice(0, 9) + '…' : nameRaw;
         const border =
           status === 'Blocked' ? '#f87171' : status === 'Running' ? '#34d399' : status === 'Completed' ? '#4ade80' : slot.isLead ? '#fbbf24' : '#3b4f78';
@@ -1039,11 +1041,11 @@
 
         const bubbleY = p.y - 36 + Math.round(Math.sin(t * 3 + i) * 1.2);
         if (status === 'Running') {
-          drawSpeechBubble(p.x, bubbleY, agent.last_tool ? String(agent.last_tool).slice(0, 8) : 'RUN', '#072b2a', '#34d399', '#a7f3d0');
+          drawSpeechBubble(p.x, bubbleY, agent.last_tool ? String(agent.last_tool).slice(0, 8) : tr('office.bubbleRun'), '#072b2a', '#34d399', '#a7f3d0');
         } else if (status === 'Blocked') {
           const bounce = Math.abs(Math.sin(t * 6.5)) * 4;
           const blink = Math.sin(t * 8) > 0;
-          drawSpeechBubble(p.x, p.y - 37 - bounce, 'PERM?', blink ? '#7f1d1d' : '#450a0a', blink ? '#fbbf24' : '#f87171', '#fef08a');
+          drawSpeechBubble(p.x, p.y - 37 - bounce, tr('office.bubblePerm'), blink ? '#7f1d1d' : '#450a0a', blink ? '#fbbf24' : '#f87171', '#fef08a');
           pxRect(p.x - 4, p.y - 54 - bounce, 8, 9, blink ? '#ef4444' : '#f59e0b');
           pxRect(p.x - 3, p.y - 53 - bounce, 6, 7, '#991b1b');
           pxRect(p.x, p.y - 52 - bounce, 1, 3, '#fef08a');
@@ -1051,7 +1053,7 @@
         } else if (status === 'Waiting') {
           drawSpeechBubble(p.x, bubbleY, '.'.repeat(1 + (Math.floor(t * 2.2 + i) % 3)), '#0f1e38', '#38bdf8', '#bae6fd');
         } else if (status === 'Completed') {
-          drawSpeechBubble(p.x, bubbleY, '✓ OK', '#052e16', '#4ade80', '#bbf7d0');
+          drawSpeechBubble(p.x, bubbleY, tr('office.bubbleOk'), '#052e16', '#4ade80', '#bbf7d0');
           if (Math.random() < 0.03) spawnBurst(slot.gx, slot.gy - 0.1, 20, '#4ade80', 2, 14);
         }
       }
@@ -1179,20 +1181,20 @@
       };
 
       if (target.type === 'server') {
-        addLine('Provider Pool LEDs', 'mo2d-tip-title');
+        addLine(tr('office.ledsTitle'), 'mo2d-tip-title');
         for (const k of POOL_KEYS) {
           const info = state.pool?.[k];
           const st = info?.status || 'unconfigured';
           const col = st === 'online' ? '#34d399' : st === 'configured' ? '#38bdf8' : st === 'offline' ? '#f87171' : '#64748b';
-          addKV(info?.label || POOL_LABELS[k] || k, st, col);
+          addKV(info?.label || POOL_LABELS[k] || k, trOr(`pool.status.${st}`, st), col);
         }
       } else if (target.type === 'whiteboard') {
         const c = getCounts();
-        addLine('Project Whiteboard', 'mo2d-tip-title');
-        addLine(state.projectDir || '(not set)', 'mo2d-tip-sub');
-        addKV('Total Agents', String(c.total));
-        addKV('Running', String(c.running), '#34d399');
-        addKV('Blocked', String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
+        addLine(tr('office.whiteboard'), 'mo2d-tip-title');
+        addLine(state.projectDir || tr('office.notSet'), 'mo2d-tip-sub');
+        addKV(tr('office.totalAgents'), String(c.total));
+        addKV(tr('status.running'), String(c.running), '#34d399');
+        addKV(tr('status.blocked'), String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
       } else if (target.type === 'desk' && target.agentId) {
         const a = (state.agents || []).find((x) => x.id === target.agentId);
         if (!a) { tooltipEl.style.display = 'none'; return; }
@@ -1200,9 +1202,9 @@
         const col = st === 'Running' ? '#34d399' : st === 'Blocked' ? '#f87171' : st === 'Completed' ? '#4ade80' : '#38bdf8';
         addLine(a.name || a.id, 'mo2d-tip-title');
         if (a.role) addLine(a.role, 'mo2d-tip-sub');
-        addKV('Model', `${a.model || '—'} · ${a.provider || '—'}`);
-        addKV('Status', st, col);
-        addKV('Tool', a.last_tool || '—', '#fbbf24');
+        addKV(tr('common.model'), `${a.model || '—'} · ${a.provider || '—'}`);
+        addKV(tr('common.status'), tr(`status.${st.toLowerCase()}`), col);
+        addKV(tr('common.tool'), a.last_tool || '—', '#fbbf24');
       } else {
         tooltipEl.style.display = 'none';
         return;
@@ -1365,6 +1367,13 @@
       particles.length = 0;
       steamPuffs.length = 0;
     }
+
+    window.I18N.onChange(() => {
+      lastLegendKey = '';
+      if (!mounted) return;
+      if (tooltipEl) tooltipEl.style.display = 'none';
+      updateLegend();
+    });
 
     return {
       mount,

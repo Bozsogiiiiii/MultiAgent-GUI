@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  // Virtual crisp pixel canvas geometry (2:1 isometric diorama)
+  const tr = (key, params) => window.I18N.t(key, params);
+  const trOr = (key, fallback) => (window.I18N.has(key) ? tr(key) : fallback);
+
   const VW = 560;
   const VH = 324;
   const TW = 32;
@@ -1230,13 +1232,13 @@
           state.hoveredTarget?.type === "desk" &&
           state.hoveredTarget.slotIndex === i
         ) {
-          drawPixelTag(p.x, p.y + 8, "EMPTY", "#1e293b", "#475569", "#94a3b8");
+          drawPixelTag(p.x, p.y + 8, tr("office.empty"), "#1e293b", "#475569", "#94a3b8");
         }
         continue;
       }
 
       const status = getEffectiveStatus(agent);
-      const nameRaw = agent.name || agent.role || agent.id || "Agent";
+      const nameRaw = agent.name || agent.role || agent.id || tr("common.agent");
       const shortName =
         nameRaw.length > 10 ? nameRaw.slice(0, 9) + "…" : nameRaw;
 
@@ -1263,7 +1265,7 @@
       if (status === "Running") {
         const tool = agent.last_tool
           ? String(agent.last_tool).slice(0, 8)
-          : "RUN";
+          : tr("office.bubbleRun");
         drawSpeechBubble(p.x, bubbleY, tool, "#072b2a", "#34d399", "#a7f3d0");
       } else if (status === "Blocked") {
         const bounce = Math.abs(Math.sin(t * 6.5)) * 4;
@@ -1271,7 +1273,7 @@
         drawSpeechBubble(
           p.x,
           p.y - 37 - bounce,
-          "PERM?",
+          tr("office.bubblePerm"),
           blink ? "#7f1d1d" : "#450a0a",
           blink ? "#fbbf24" : "#f87171",
           "#fef08a"
@@ -1284,8 +1286,7 @@
         const dots = ".".repeat(1 + (Math.floor(t * 2.2 + i) % 3));
         drawSpeechBubble(p.x, bubbleY, dots, "#0f1e38", "#38bdf8", "#bae6fd");
       } else if (status === "Completed") {
-        drawSpeechBubble(p.x, bubbleY, "✓ OK", "#052e16", "#4ade80", "#bbf7d0");
-        // Gentle happy sparkle particles around completed desk
+        drawSpeechBubble(p.x, bubbleY, tr("office.bubbleOk"), "#052e16", "#4ade80", "#bbf7d0");
         if (Math.random() < 0.035) {
           spawnBurst(slot.gx, slot.gy - 0.1, 20, "#4ade80", 2, 14);
         }
@@ -1464,7 +1465,7 @@
 
     let html = "";
     if (target.type === "server") {
-      html = `<div class="tip-title">Provider Pool LEDs</div>`;
+      html = `<div class="tip-title">${escapeHtml(tr("office.ledsTitle"))}</div>`;
       for (const k of POOL_KEYS) {
         const item = state.pool?.[k];
         const st = item?.status || "unconfigured";
@@ -1477,16 +1478,16 @@
             : st === "offline"
             ? "#f87171"
             : "#64748b";
-        html += `<div class="tip-row"><span><i class="tip-dot" style="background:${dotCol}"></i>${escapeHtml(label)}</span><span style="color:${dotCol}">${escapeHtml(st)}</span></div>`;
+        html += `<div class="tip-row"><span><i class="tip-dot" style="background:${dotCol}"></i>${escapeHtml(label)}</span><span style="color:${dotCol}">${escapeHtml(trOr(`pool.status.${st}`, st))}</span></div>`;
       }
     } else if (target.type === "whiteboard") {
       const counts = getCounts();
-      const proj = state.projectDir || "(not set)";
-      html = `<div class="tip-title">Project Whiteboard</div>` +
+      const proj = state.projectDir || tr("office.notSet");
+      html = `<div class="tip-title">${escapeHtml(tr("office.whiteboard"))}</div>` +
         `<div style="color:#cbd5e1;word-break:break-all;margin-bottom:4px;">${escapeHtml(proj)}</div>` +
-        `<div class="tip-row"><span>Total Agents</span><span>${counts.total}</span></div>` +
-        `<div class="tip-row"><span>Running</span><span style="color:#34d399">${counts.running}</span></div>` +
-        `<div class="tip-row"><span>Blocked</span><span style="color:#f87171">${counts.blocked}</span></div>`;
+        `<div class="tip-row"><span>${escapeHtml(tr("office.totalAgents"))}</span><span>${counts.total}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("status.running"))}</span><span style="color:#34d399">${counts.running}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("status.blocked"))}</span><span style="color:#f87171">${counts.blocked}</span></div>`;
     } else if (target.type === "desk" && target.agentId) {
       const a = state.agents.find((x) => x.id === target.agentId);
       if (!a) {
@@ -1496,8 +1497,8 @@
       const st = getEffectiveStatus(a);
       html = `<div class="tip-title">${escapeHtml(a.name || a.id)}</div>` +
         `<div style="color:#94a3b8;margin-bottom:3px;">${escapeHtml(a.role || "")}</div>` +
-        `<div class="tip-row"><span>Status</span><span>${escapeHtml(st)}</span></div>` +
-        `<div class="tip-row"><span>Tool</span><span style="color:#fbbf24">${escapeHtml(a.last_tool || "—")}</span></div>`;
+        `<div class="tip-row"><span>${escapeHtml(tr("common.status"))}</span><span>${escapeHtml(tr(`status.${st.toLowerCase()}`))}</span></div>` +
+        `<div class="tip-row"><span>${escapeHtml(tr("common.tool"))}</span><span style="color:#fbbf24">${escapeHtml(a.last_tool || "—")}</span></div>`;
     } else {
       hoverTip.classList.remove("visible");
       return;
@@ -1550,7 +1551,7 @@
 
     if (overflowCount > 0) {
       statOverflow.style.display = "inline-flex";
-      statOverflow.textContent = `+${overflowCount} more`;
+      statOverflow.textContent = tr("office.more", { count: overflowCount });
     } else {
       statOverflow.style.display = "none";
     }
@@ -1558,20 +1559,20 @@
     connPill.className = "conn-pill";
     if (state.conn === "online") {
       connPill.classList.add("online");
-      connText.textContent = "Live";
+      connText.textContent = tr("office.live");
     } else if (state.conn === "offline") {
       connPill.classList.add("offline");
-      connText.textContent = "Offline";
+      connText.textContent = tr("office.offline");
     } else {
-      connText.textContent = "Reconnecting";
+      connText.textContent = tr("sse.reconnecting");
     }
 
     if (state.demoRunning) {
-      demoBtn.textContent = "Stop Demo";
+      demoBtn.textContent = tr("demo.stop");
       demoBtn.classList.remove("primary");
       demoBtn.classList.add("danger");
     } else {
-      demoBtn.textContent = "Demo Raj Indítása";
+      demoBtn.textContent = tr("demo.start");
       demoBtn.classList.remove("danger");
       demoBtn.classList.add("primary");
     }
@@ -1607,14 +1608,14 @@
             `<div class="perm-head" data-focus-agent="${escapeHtml(p.agent_id || "")}">` +
               `<div class="perm-title">` +
                 `<span class="perm-bang">!</span>` +
-                `<span>${escapeHtml(p.agent_name || p.agent_id || "Agent")}</span>` +
+                `<span>${escapeHtml(p.agent_name || p.agent_id || tr("common.agent"))}</span>` +
               `</div>` +
-              `<span class="perm-tool">${escapeHtml(p.tool_name || "Tool")}</span>` +
+              `<span class="perm-tool">${escapeHtml(p.tool_name || tr("common.tool"))}</span>` +
             `</div>` +
             `<div class="perm-preview">${escapeHtml(preview)}</div>` +
             `<div class="perm-actions">` +
-              `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">Approve</button>` +
-              `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">Deny</button>` +
+              `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.approve"))}</button>` +
+              `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.deny"))}</button>` +
             `</div>` +
           `</article>`
         );
@@ -1633,10 +1634,10 @@
     inspector.classList.add("open");
     const st = getEffectiveStatus(agent);
     inspName.textContent = agent.name || agent.id;
-    inspRole.textContent = agent.role || "Agent";
-    inspStatus.textContent = st;
+    inspRole.textContent = agent.role || tr("common.agent");
+    inspStatus.textContent = tr(`status.${st.toLowerCase()}`);
     inspStatus.className = `badge status-${st}`;
-    inspProvider.textContent = agent.provider || "local";
+    inspProvider.textContent = agent.provider || tr("office.local");
     inspModel.textContent = agent.model || "—";
     inspWorktree.textContent = agent.worktree || "main";
     inspTool.textContent = agent.last_tool || "—";
@@ -1647,11 +1648,11 @@
       inspPermSlot.style.display = "block";
       inspPermSlot.innerHTML =
         `<div class="perm-preview" style="margin-bottom:5px;border-color:#f87171;">` +
-          `<strong style="color:#fde68a;">${escapeHtml(p.tool_name || "Tool")}:</strong> ${escapeHtml(formatPermPreview(p).slice(0, 180))}` +
+          `<strong style="color:#fde68a;">${escapeHtml(p.tool_name || tr("common.tool"))}:</strong> ${escapeHtml(formatPermPreview(p).slice(0, 180))}` +
         `</div>` +
         `<div class="perm-actions">` +
-          `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">Approve</button>` +
-          `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">Deny</button>` +
+          `<button type="button" class="hud-btn approve" data-perm-action="allow" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.approve"))}</button>` +
+          `<button type="button" class="hud-btn danger" data-perm-action="deny" data-req-id="${escapeHtml(p.request_id)}">${escapeHtml(tr("common.deny"))}</button>` +
         `</div>`;
     } else {
       inspPermSlot.style.display = "none";
@@ -1660,14 +1661,14 @@
 
     const msgs = Array.isArray(agent.messages) ? agent.messages.slice(-6) : [];
     if (msgs.length === 0) {
-      inspMsgs.innerHTML = `<div class="insp-msg sender-system">No messages yet.</div>`;
+      inspMsgs.innerHTML = `<div class="insp-msg sender-system">${escapeHtml(tr("office.noMessages"))}</div>`;
     } else {
       inspMsgs.innerHTML = msgs
         .map((m) => {
           const sender = m.sender || "system";
           return (
             `<div class="insp-msg sender-${escapeHtml(sender)}">` +
-              `<span class="insp-msg-tag">${escapeHtml(sender)}:</span>` +
+              `<span class="insp-msg-tag">${escapeHtml(trOr(`office.sender.${sender}`, sender))}:</span>` +
               `${escapeHtml(String(m.text || "").slice(0, 220))}` +
             `</div>`
           );
@@ -1779,6 +1780,9 @@
       refreshUI();
     } catch (err) {
       console.error("Failed to resolve permission:", err);
+      window.alert(tr("office.resolveFailed", { error: err.message }));
+      renderPermissionCards();
+      renderInspector();
     }
   }
 
@@ -1794,6 +1798,7 @@
       setTimeout(fetchState, 350);
     } catch (err) {
       console.error("Demo toggle failed:", err);
+      window.alert(tr("office.demoFailed", { error: err.message }));
     } finally {
       demoBtn.disabled = false;
       emptyDemoBtn.disabled = false;
@@ -1808,7 +1813,7 @@
 
     inspSend.disabled = true;
     inspFeedback.className = "insp-feedback";
-    inspFeedback.textContent = "Sending...";
+    inspFeedback.textContent = tr("common.sending");
     try {
       const res = await fetch("/api/prompt", {
         method: "POST",
@@ -1817,14 +1822,15 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       inspInput.value = "";
-      inspFeedback.textContent = "Prompt sent!";
+      const sentText = tr("office.promptSent");
+      inspFeedback.textContent = sentText;
       burstForAgent(agentId, "#38bdf8", 10);
       setTimeout(() => {
-        if (inspFeedback.textContent === "Prompt sent!") inspFeedback.textContent = "";
+        if (inspFeedback.textContent === sentText) inspFeedback.textContent = "";
       }, 2200);
     } catch (err) {
       inspFeedback.className = "insp-feedback err";
-      inspFeedback.textContent = `Send failed: ${err.message}`;
+      inspFeedback.textContent = tr("office.sendFailed", { error: err.message });
     } finally {
       inspSend.disabled = false;
     }
@@ -2021,7 +2027,14 @@
 
   window.addEventListener("resize", resizeCanvas);
 
-  // Boot!
+  window.I18N.onChange(() => {
+    hoverTip.classList.remove("visible");
+    inspFeedback.textContent = "";
+    updateHUD();
+    renderPermissionCards();
+    renderInspector();
+  });
+
   resizeCanvas();
   fetchState();
   connectSSE();
