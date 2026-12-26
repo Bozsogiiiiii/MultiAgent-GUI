@@ -27,7 +27,7 @@ routing:
   retry-on-status:
     - 429
     - 503
-  request-retry: 3
+  request-retry: 6
   max-retry-interval: 30
   quota-exceeded:
     switch-project: true

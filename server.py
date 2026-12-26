@@ -12,13 +12,17 @@ Serves:
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
 import json
 import mimetypes
 import os
 import queue
 import re
 import shutil
+import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -33,9 +37,24 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+DATA_DIR = BASE_DIR / "data"
+STATE_FILE = DATA_DIR / "mission_state.json"
+VALID_VISUAL_MODES = ("normal", "office3d", "office2d")
+PERSIST_MAX_MESSAGES = 80
+PERSIST_MAX_ACTIVITIES = 150
 DESIGNER_DIST_DIR = BASE_DIR / "vendor" / "agent-architecture" / "dist"
 DESIGNER_SRC_DIR = BASE_DIR / "vendor" / "agent-architecture"
+CLAW3D_DIR = BASE_DIR / "vendor" / "claw3d"
+CLAW3D_PORT = int(os.environ.get("CLAW3D_PORT", "3000") or "3000")
+CLAW3D_BRIDGE_PORT = int(os.environ.get("CLAW3D_BRIDGE_PORT", "18789") or "18789")
+CLAW3D_BRIDGE_SCRIPT = BASE_DIR / "scripts" / "claw3d_gateway_bridge.js"
+CLAW3D_GATEWAY_TOKEN = os.environ.get("CLAW3D_GATEWAY_TOKEN", "mission-control-local") or "mission-control-local"
 ENV_FILE = BASE_DIR / ".env"
+
+_CLAW3D_LOCK = threading.Lock()
+_CLAW3D_PROC: subprocess.Popen[bytes] | None = None
+_CLAW3D_BRIDGE_PROC: subprocess.Popen[bytes] | None = None
+_MC_SERVER_PORT: int | None = None
 
 # Ensure consistent MIME types across Windows/Linux registries
 EXTRA_MIME_TYPES = {
@@ -150,10 +169,43 @@ def check_tcp_port(host: str, port: int, timeout: float = 0.4) -> bool:
         return False
 
 
+def _resolve_native_claude_exe(candidate: str) -> str:
+    if os.name == "nt" and candidate.lower().endswith((".cmd", ".bat")):
+        native = Path(candidate).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        if native.is_file():
+            return str(native)
+    return candidate
+
+
+def _ensure_mission_mcp_config(agent_id: str) -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    safe_id = slugify(agent_id, fallback="pm")
+    cfg_path = DATA_DIR / f"mcp_config_{safe_id}.json"
+    py_bin = sys.executable or shutil.which("python") or "python"
+    if Path(py_bin).name.lower().startswith("claudemissioncontrol"):
+        py_bin = shutil.which("python") or "python"
+    mcp_script = BASE_DIR / "scripts" / "mission_mcp.py"
+    cfg = {
+        "mcpServers": {
+            "mission_control": {
+                "command": py_bin,
+                "args": [str(mcp_script)],
+                "env": {
+                    "MISSION_CONTROL_URL": f"http://127.0.0.1:{_MC_SERVER_PORT}",
+                    "MISSION_CONTROL_AGENT_ID": agent_id,
+                    "PYTHONUTF8": "1",
+                },
+            }
+        }
+    }
+    _atomic_write_json(cfg_path, cfg)
+    return cfg_path
+
+
 def find_claude_cli() -> str | None:
     found = shutil.which("claude")
     if found:
-        return found
+        return _resolve_native_claude_exe(found)
     if os.name == "nt":
         candidates: list[Path] = []
         appdata = os.environ.get("APPDATA")
@@ -176,8 +228,302 @@ def find_claude_cli() -> str | None:
             ])
         for candidate in candidates:
             if candidate.is_file():
+                return _resolve_native_claude_exe(str(candidate))
+    return None
+
+
+def _get_refreshed_windows_path() -> str:
+    current = os.environ.get("PATH", "")
+    if os.name != "nt":
+        return current
+    parts: list[str] = []
+    try:
+        import winreg
+        for hive, subkey in (
+            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            (winreg.HKEY_CURRENT_USER, r"Environment"),
+        ):
+            try:
+                with winreg.OpenKey(hive, subkey) as key:
+                    val, _ = winreg.QueryValueEx(key, "Path")
+                    if val:
+                        parts.append(os.path.expandvars(str(val)))
+            except OSError:
+                continue
+    except ImportError:
+        pass
+    if parts:
+        combined = ";".join(parts)
+        return f"{combined};{current}" if current else combined
+    return current
+
+
+def find_node_bin() -> str | None:
+    found = shutil.which("node")
+    if found:
+        return found
+    if os.name == "nt":
+        refreshed = _get_refreshed_windows_path()
+        found = shutil.which("node", path=refreshed)
+        if found:
+            return found
+        candidates = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs" / "node.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "nodejs" / "node.exe",
+        ]
+        localappdata = os.environ.get("LOCALAPPDATA")
+        if localappdata:
+            candidates.extend([
+                Path(localappdata) / "Programs" / "nodejs" / "node.exe",
+                Path(localappdata) / "nvm" / "current" / "node.exe",
+            ])
+        for candidate in candidates:
+            if candidate.is_file():
                 return str(candidate)
     return None
+
+
+def _claw3d_port() -> int:
+    load_dotenv()
+    raw = os.environ.get("CLAW3D_PORT", str(CLAW3D_PORT)) or str(CLAW3D_PORT)
+    try:
+        return int(raw)
+    except ValueError:
+        return CLAW3D_PORT
+
+
+def _claw3d_bridge_port() -> int:
+    load_dotenv()
+    raw = os.environ.get("CLAW3D_BRIDGE_PORT", str(CLAW3D_BRIDGE_PORT)) or str(CLAW3D_BRIDGE_PORT)
+    try:
+        return int(raw)
+    except ValueError:
+        return CLAW3D_BRIDGE_PORT
+
+
+def _mission_control_port() -> int:
+    if _MC_SERVER_PORT is not None:
+        return _MC_SERVER_PORT
+    raw = os.environ.get("PORT", os.environ.get("MISSION_CONTROL_PORT", "8787")) or "8787"
+    try:
+        return int(raw)
+    except ValueError:
+        return 8787
+
+
+def get_claw3d_status() -> dict[str, Any]:
+    port = _claw3d_port()
+    bridge_port = _claw3d_bridge_port()
+    installed = CLAW3D_DIR.is_dir() and (CLAW3D_DIR / "server" / "index.js").is_file()
+    built = (CLAW3D_DIR / ".next").is_dir()
+    running = check_tcp_port("127.0.0.1", port, timeout=0.35)
+    bridge_running = check_tcp_port("127.0.0.1", bridge_port, timeout=0.3)
+    return {
+        "installed": installed,
+        "built": built,
+        "running": running,
+        "port": port,
+        "url": f"http://127.0.0.1:{port}",
+        "bridge_running": bridge_running,
+        "bridge_port": bridge_port,
+    }
+
+
+def _terminate_proc(proc: subprocess.Popen[Any] | None) -> None:
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5.0,
+                creationflags=NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if proc.poll() is not None:
+            return
+    try:
+        proc.terminate()
+        proc.wait(timeout=4.0)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+            proc.wait(timeout=2.0)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def stop_claw3d_bridge_process() -> None:
+    global _CLAW3D_BRIDGE_PROC
+    with _CLAW3D_LOCK:
+        proc = _CLAW3D_BRIDGE_PROC
+        _CLAW3D_BRIDGE_PROC = None
+    _terminate_proc(proc)
+
+
+def stop_claw3d_process() -> None:
+    global _CLAW3D_PROC, _CLAW3D_BRIDGE_PROC
+    with _CLAW3D_LOCK:
+        proc = _CLAW3D_PROC
+        _CLAW3D_PROC = None
+        bridge_proc = _CLAW3D_BRIDGE_PROC
+        _CLAW3D_BRIDGE_PROC = None
+    _terminate_proc(proc)
+    _terminate_proc(bridge_proc)
+
+
+atexit.register(stop_claw3d_process)
+
+
+def ensure_claw3d_bridge_running(wait_seconds: float = 3.0) -> tuple[bool, dict[str, Any]]:
+    """Ensure the Mission Control <-> Claw3D WS gateway bridge is running."""
+    global _CLAW3D_BRIDGE_PROC
+    bridge_port = _claw3d_bridge_port()
+    if check_tcp_port("127.0.0.1", bridge_port, timeout=0.3):
+        return True, {"ok": True, "already_running": True, "bridge_port": bridge_port}
+    if not CLAW3D_BRIDGE_SCRIPT.is_file():
+        return False, {
+            "ok": False,
+            "error": f"Claw3D gateway bridge not found at {CLAW3D_BRIDGE_SCRIPT}",
+            "bridge_port": bridge_port,
+        }
+    node_bin = find_node_bin()
+    if not node_bin:
+        return False, {
+            "ok": False,
+            "error": "Node.js executable not found in PATH.",
+            "bridge_port": bridge_port,
+        }
+
+    mc_port = _mission_control_port()
+    with _CLAW3D_LOCK:
+        if _CLAW3D_BRIDGE_PROC is not None and _CLAW3D_BRIDGE_PROC.poll() is None:
+            pass
+        else:
+            env = os.environ.copy()
+            env["CLAW3D_BRIDGE_PORT"] = str(bridge_port)
+            env["MISSION_CONTROL_URL"] = f"http://127.0.0.1:{mc_port}"
+            if os.name == "nt":
+                env["PATH"] = _get_refreshed_windows_path()
+            try:
+                _CLAW3D_BRIDGE_PROC = subprocess.Popen(
+                    [node_bin, str(CLAW3D_BRIDGE_SCRIPT)],
+                    cwd=str(BASE_DIR),
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=NO_WINDOW,
+                )
+            except OSError as exc:
+                return False, {
+                    "ok": False,
+                    "error": f"Failed to start Claw3D gateway bridge: {exc}",
+                    "bridge_port": bridge_port,
+                }
+
+    deadline = time.monotonic() + max(0.5, float(wait_seconds))
+    while time.monotonic() < deadline:
+        if check_tcp_port("127.0.0.1", bridge_port, timeout=0.25):
+            return True, {"ok": True, "bridge_port": bridge_port}
+        with _CLAW3D_LOCK:
+            if _CLAW3D_BRIDGE_PROC is not None and _CLAW3D_BRIDGE_PROC.poll() is not None:
+                code = _CLAW3D_BRIDGE_PROC.returncode
+                _CLAW3D_BRIDGE_PROC = None
+                return False, {
+                    "ok": False,
+                    "error": f"Claw3D gateway bridge exited immediately (code {code}).",
+                    "bridge_port": bridge_port,
+                }
+        time.sleep(0.15)
+
+    return True, {"ok": True, "starting": True, "bridge_port": bridge_port}
+
+
+def start_claw3d_server(wait_seconds: float = 4.0) -> tuple[bool, dict[str, Any]]:
+    global _CLAW3D_PROC
+    ensure_claw3d_bridge_running()
+    status = get_claw3d_status()
+    if status["running"]:
+        return True, {"ok": True, "already_running": True, "status": status}
+    if not status["installed"]:
+        return False, {
+            "ok": False,
+            "error": "Claw3D is not installed at vendor/claw3d",
+            "status": status,
+        }
+    if not status["built"]:
+        return False, {
+            "ok": False,
+            "error": "Claw3D is not built (vendor/claw3d/.next missing). Run npm run build inside vendor/claw3d.",
+            "status": status,
+        }
+
+    node_bin = find_node_bin()
+    if not node_bin:
+        return False, {
+            "ok": False,
+            "error": "Node.js executable not found in PATH.",
+            "status": status,
+        }
+
+    port = int(status["port"])
+    bridge_port = int(status["bridge_port"])
+    with _CLAW3D_LOCK:
+        # Double-check after acquiring lock
+        if _CLAW3D_PROC is not None and _CLAW3D_PROC.poll() is None:
+            pass
+        else:
+            env = os.environ.copy()
+            env["NODE_ENV"] = "production"
+            env["PORT"] = str(port)
+            env["HOST"] = "127.0.0.1"
+            env["UPSTREAM_ALLOWLIST"] = env.get("UPSTREAM_ALLOWLIST") or "127.0.0.1,localhost"
+            env["CUSTOM_RUNTIME_ALLOWLIST"] = env.get("CUSTOM_RUNTIME_ALLOWLIST") or "127.0.0.1,localhost"
+            env["CLAW3D_GATEWAY_URL"] = env.get("CLAW3D_GATEWAY_URL") or f"ws://127.0.0.1:{bridge_port}"
+            env["CLAW3D_GATEWAY_TOKEN"] = env.get("CLAW3D_GATEWAY_TOKEN") or CLAW3D_GATEWAY_TOKEN
+            env["CLAW3D_GATEWAY_ADAPTER_TYPE"] = env.get("CLAW3D_GATEWAY_ADAPTER_TYPE") or "openclaw"
+            if os.name == "nt":
+                env["PATH"] = _get_refreshed_windows_path()
+            try:
+                _CLAW3D_PROC = subprocess.Popen(
+                    [node_bin, "server/index.js"],
+                    cwd=str(CLAW3D_DIR),
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=NO_WINDOW,
+                )
+            except OSError as exc:
+                return False, {
+                    "ok": False,
+                    "error": f"Failed to start Claw3D server: {exc}",
+                    "status": get_claw3d_status(),
+                }
+
+    deadline = time.monotonic() + max(0.5, float(wait_seconds))
+    while time.monotonic() < deadline:
+        if check_tcp_port("127.0.0.1", port, timeout=0.3):
+            return True, {"ok": True, "status": get_claw3d_status()}
+        with _CLAW3D_LOCK:
+            if _CLAW3D_PROC is not None and _CLAW3D_PROC.poll() is not None:
+                code = _CLAW3D_PROC.returncode
+                _CLAW3D_PROC = None
+                return False, {
+                    "ok": False,
+                    "error": f"Claw3D server exited immediately (code {code}).",
+                    "status": get_claw3d_status(),
+                }
+        time.sleep(0.2)
+
+    return True, {"ok": True, "starting": True, "status": get_claw3d_status()}
+
+
+start_claw3d_process = start_claw3d_server
 
 
 def scan_pool() -> dict[str, dict[str, Any]]:
@@ -190,6 +536,12 @@ def scan_pool() -> dict[str, dict[str, Any]]:
 
     groq_key = os.environ.get("GROQ_API_KEY", "")
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
+    opencode_key = os.environ.get("OPENCODE_API_KEY", "")
+    nvidia_key = os.environ.get("NVIDIA_API_KEY", "")
+    github_key = os.environ.get("GITHUB_MODELS_API_KEY", "")
+    cerebras_key = os.environ.get("CEREBRAS_API_KEY", "")
+    mistral_key = os.environ.get("MISTRAL_API_KEY", "")
+    openrouter_key = os.environ.get("OPENROUTER_API_KEY", "")
     modal_url = os.environ.get("MODAL_VLLM_URL", "")
     claude_path = find_claude_cli()
 
@@ -217,6 +569,60 @@ def scan_pool() -> dict[str, dict[str, Any]]:
                 f"Listening on 127.0.0.1:{ccr_port}"
                 if ccr_up
                 else f"Port {ccr_port} unreachable (run ccr start)"
+            ),
+        },
+        "opencode_go": {
+            "label": "OpenCode Go",
+            "status": "configured" if is_configured_value(opencode_key) else "unconfigured",
+            "detail": (
+                "OPENCODE_API_KEY configured (opencode.ai/zen/go/v1)"
+                if is_configured_value(opencode_key)
+                else "OPENCODE_API_KEY not set in .env"
+            ),
+        },
+        "nvidia": {
+            "label": "NVIDIA NIM",
+            "status": "configured" if is_configured_value(nvidia_key) else "unconfigured",
+            "detail": (
+                "NVIDIA_API_KEY configured"
+                if is_configured_value(nvidia_key)
+                else "NVIDIA_API_KEY not set in .env"
+            ),
+        },
+        "github_models": {
+            "label": "GitHub Models",
+            "status": "configured" if is_configured_value(github_key) else "unconfigured",
+            "detail": (
+                "GITHUB_MODELS_API_KEY configured (models.github.ai)"
+                if is_configured_value(github_key)
+                else "GITHUB_MODELS_API_KEY not set in .env"
+            ),
+        },
+        "cerebras": {
+            "label": "Cerebras",
+            "status": "configured" if is_configured_value(cerebras_key) else "unconfigured",
+            "detail": (
+                "CEREBRAS_API_KEY configured"
+                if is_configured_value(cerebras_key)
+                else "CEREBRAS_API_KEY not set in .env"
+            ),
+        },
+        "mistral": {
+            "label": "Mistral AI",
+            "status": "configured" if is_configured_value(mistral_key) else "unconfigured",
+            "detail": (
+                "MISTRAL_API_KEY configured"
+                if is_configured_value(mistral_key)
+                else "MISTRAL_API_KEY not set in .env"
+            ),
+        },
+        "openrouter": {
+            "label": "OpenRouter",
+            "status": "configured" if is_configured_value(openrouter_key) else "unconfigured",
+            "detail": (
+                "OPENROUTER_API_KEY configured"
+                if is_configured_value(openrouter_key)
+                else "OPENROUTER_API_KEY not set in .env"
             ),
         },
         "groq": {
@@ -258,6 +664,8 @@ def _check_worktree_dirty(wt_path: str) -> bool:
             ["git", "-C", wt_path, "status", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=2.0,
             creationflags=NO_WINDOW,
         )
@@ -274,6 +682,8 @@ def scan_worktrees(project_dir: str) -> list[dict[str, Any]]:
             ["git", "-C", project_dir, "worktree", "list", "--porcelain"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5.0,
             creationflags=NO_WINDOW,
         )
@@ -428,10 +838,2249 @@ npx vite build --base=/designer/</pre>
 """
 
 
+CCR_MODEL_HEX_RE = re.compile(r"(?:^|/)claude-ccr-h([0-9a-fA-F]+)$")
+_CCR_PROVIDER_LABELS = {
+    "openrouter": "OpenRouter",
+    "cerebras": "Cerebras",
+    "gemini": "Google AI Studio",
+    "nvidia": "NVIDIA NIM",
+    "opencode_go": "OpenCode Go",
+    "github_models": "GitHub Models",
+    "groq": "Groq",
+    "mistral": "Mistral",
+    "cliproxy": "CLIProxyAPI",
+}
+
+
+def decode_ccr_model(raw_model: str) -> tuple[str, str]:
+    """Decode CCR hex-encoded model IDs (e.g. anthropic/claude-ccr-h...) into (model, provider)."""
+    s = (raw_model or "").strip()
+    if not s:
+        return ("claude-sonnet-4-5", "Claude Desktop")
+    match = CCR_MODEL_HEX_RE.search(s)
+    if match:
+        hex_part = match.group(1)
+        if len(hex_part) % 2 == 0:
+            try:
+                decoded = bytes.fromhex(hex_part).decode("utf-8").strip()
+            except (ValueError, UnicodeDecodeError):
+                decoded = ""
+            if decoded:
+                if "/" in decoded:
+                    slug, model_name = decoded.split("/", 1)
+                    slug_key = slug.strip().lower()
+                    provider_label = _CCR_PROVIDER_LABELS.get(
+                        slug_key,
+                        slug.strip().replace("_", " ").title() or "Claude Desktop",
+                    )
+                    return (model_name.strip() or decoded, provider_label)
+                return (decoded, "Claude Desktop")
+    return (s, "Claude Desktop")
+
+
+def _claude_desktop_session_roots() -> list[Path]:
+    """Return existing Claude Desktop local-agent-mode-sessions directories."""
+    override = (os.environ.get("CLAUDE_DESKTOP_SESSIONS_DIR") or "").strip()
+    if override:
+        p = Path(override).expanduser()
+        return [p] if p.is_dir() else []
+    candidates: list[Path] = []
+    localappdata = os.environ.get("LOCALAPPDATA")
+    appdata = os.environ.get("APPDATA")
+    if localappdata:
+        candidates.append(Path(localappdata) / "Claude-3p" / "local-agent-mode-sessions")
+        candidates.append(Path(localappdata) / "Claude" / "local-agent-mode-sessions")
+        pkg_dir = Path(localappdata) / "Packages"
+        if pkg_dir.is_dir():
+            try:
+                for p in sorted(pkg_dir.glob("Claude_*")):
+                    candidates.append(p / "LocalCache" / "Roaming" / "Claude" / "local-agent-mode-sessions")
+            except OSError:
+                pass
+    if appdata:
+        candidates.append(Path(appdata) / "Claude" / "local-agent-mode-sessions")
+    seen: set[str] = set()
+    roots: list[Path] = []
+    for cand in candidates:
+        try:
+            if cand.is_dir():
+                norm = str(cand.resolve())
+                if norm not in seen:
+                    seen.add(norm)
+                    roots.append(cand)
+        except OSError:
+            continue
+    return roots
+
+
+ACCOUNT_LABELS_FILE = DATA_DIR / "account_labels.json"
+CUSTOM_API_PROVIDERS_FILE = DATA_DIR / "custom_api_providers.json"
+ROUTING_CONFIG_FILE = DATA_DIR / "routing_config.json"
+
+API_KEY_PROVIDERS: list[dict[str, Any]] = [
+    {
+        "env_key": "OPENROUTER_API_KEY",
+        "label": "OpenRouter",
+        "hint": "openrouter.ai/api/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "CEREBRAS_API_KEY",
+        "label": "Cerebras",
+        "hint": "api.cerebras.ai/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "GEMINI_API_KEY",
+        "label": "Google AI Studio (Gemini)",
+        "hint": "generativelanguage.googleapis.com",
+        "secret": True,
+    },
+    {
+        "env_key": "GROQ_API_KEY",
+        "label": "Groq",
+        "hint": "api.groq.com/openai/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "NVIDIA_API_KEY",
+        "label": "NVIDIA NIM",
+        "hint": "integrate.api.nvidia.com/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "OPENCODE_API_KEY",
+        "label": "OpenCode Go",
+        "hint": "opencode.ai/zen/go/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "GITHUB_MODELS_API_KEY",
+        "label": "GitHub Models",
+        "hint": "models.github.ai/inference",
+        "secret": True,
+    },
+    {
+        "env_key": "MISTRAL_API_KEY",
+        "label": "Mistral AI",
+        "hint": "api.mistral.ai/v1",
+        "secret": True,
+    },
+    {
+        "env_key": "MODAL_VLLM_URL",
+        "label": "Modal vLLM Endpoint URL",
+        "hint": "https://...modal.run/v1/chat/completions",
+        "secret": False,
+    },
+    {
+        "env_key": "MODAL_VLLM_API_KEY",
+        "label": "Modal vLLM API Key",
+        "hint": "Optional bearer token for Modal vLLM",
+        "secret": True,
+    },
+]
+
+API_PROVIDER_CATALOG: list[dict[str, Any]] = [
+    {
+        "id": "openrouter",
+        "label": "OpenRouter",
+        "env_key": "OPENROUTER_API_KEY",
+        "base_url": "https://openrouter.ai/api/v1/chat/completions",
+        "models": ["z-ai/glm-5.3:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"],
+        "builtin": True,
+        "pricing": "freemium",
+        "pricing_label": "Ingyenes (:free) / Fizetős",
+    },
+    {
+        "id": "cerebras",
+        "label": "Cerebras",
+        "env_key": "CEREBRAS_API_KEY",
+        "base_url": "https://api.cerebras.ai/v1/chat/completions",
+        "models": ["qwen-3.8-27b", "gpt-oss-120b"],
+        "builtin": True,
+        "pricing": "free",
+        "pricing_label": "Ingyenes",
+    },
+    {
+        "id": "gemini",
+        "label": "Google AI Studio (Gemini)",
+        "env_key": "GEMINI_API_KEY",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+        "builtin": True,
+        "pricing": "free",
+        "pricing_label": "Ingyenes",
+    },
+    {
+        "id": "groq",
+        "label": "Groq",
+        "env_key": "GROQ_API_KEY",
+        "base_url": "https://api.groq.com/openai/v1/chat/completions",
+        "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"],
+        "builtin": True,
+        "pricing": "free",
+        "pricing_label": "Ingyenes",
+    },
+    {
+        "id": "nvidia",
+        "label": "NVIDIA NIM",
+        "env_key": "NVIDIA_API_KEY",
+        "base_url": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "models": ["nvidia/nemotron-3.5-lightning-30b-a3b"],
+        "builtin": True,
+        "pricing": "free",
+        "pricing_label": "Ingyenes",
+    },
+    {
+        "id": "opencode_go",
+        "label": "OpenCode Go",
+        "env_key": "OPENCODE_API_KEY",
+        "base_url": "https://opencode.ai/zen/go/v1/chat/completions",
+        "models": ["deepseek-v4.1-flash", "qwen3.8-flash"],
+        "builtin": True,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "github_models",
+        "label": "GitHub Models",
+        "env_key": "GITHUB_MODELS_API_KEY",
+        "base_url": "https://models.github.ai/inference/chat/completions",
+        "models": ["openai/gpt-4.1", "openai/gpt-5"],
+        "builtin": True,
+        "pricing": "free",
+        "pricing_label": "Ingyenes",
+    },
+    {
+        "id": "mistral",
+        "label": "Mistral AI",
+        "env_key": "MISTRAL_API_KEY",
+        "base_url": "https://api.mistral.ai/v1/chat/completions",
+        "models": ["codestral-latest", "mistral-small-latest"],
+        "builtin": True,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "modal_vllm",
+        "label": "Modal vLLM",
+        "env_key": "MODAL_VLLM_API_KEY",
+        "url_env_key": "MODAL_VLLM_URL",
+        "base_url": "",
+        "models": ["Qwen/Qwen3-Coder-30B-A3B-Instruct"],
+        "builtin": True,
+        "needs_url": True,
+        "pricing": "freemium",
+        "pricing_label": "Saját / Fizetős",
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek API",
+        "env_key": "DEEPSEEK_API_KEY",
+        "base_url": "https://api.deepseek.com/v1/chat/completions",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "openai",
+        "label": "OpenAI API (GPT)",
+        "env_key": "OPENAI_API_KEY",
+        "base_url": "https://api.openai.com/v1/chat/completions",
+        "models": ["gpt-5", "gpt-5-mini", "gpt-4.1", "o4-mini"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "anthropic",
+        "label": "Anthropic API (Claude)",
+        "env_key": "ANTHROPIC_API_KEY",
+        "base_url": "https://api.anthropic.com/v1/messages",
+        "models": ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "xai_api",
+        "label": "Grok / xAI API",
+        "env_key": "XAI_API_KEY",
+        "base_url": "https://api.x.ai/v1/chat/completions",
+        "models": ["grok-3", "grok-3-mini"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "together",
+        "label": "Together AI",
+        "env_key": "TOGETHER_API_KEY",
+        "base_url": "https://api.together.xyz/v1/chat/completions",
+        "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "fireworks",
+        "label": "Fireworks AI",
+        "env_key": "FIREWORKS_API_KEY",
+        "base_url": "https://api.fireworks.ai/inference/v1/chat/completions",
+        "models": ["accounts/fireworks/models/deepseek-v3"],
+        "builtin": False,
+        "pricing": "paid",
+        "pricing_label": "Fizetős",
+    },
+    {
+        "id": "custom",
+        "label": "Egyéni (OpenAI-kompatibilis)",
+        "env_key": "",
+        "base_url": "",
+        "models": [],
+        "builtin": False,
+        "needs_url": True,
+        "needs_models": True,
+        "is_custom": True,
+        "pricing": "custom",
+        "pricing_label": "Egyéni",
+    },
+]
+_API_CATALOG_MAP = {p["id"]: p for p in API_PROVIDER_CATALOG}
+_ALLOWED_ENV_KEYS = (
+    {p["env_key"] for p in API_KEY_PROVIDERS}
+    | {p["env_key"] for p in API_PROVIDER_CATALOG if p.get("env_key")}
+    | {p["url_env_key"] for p in API_PROVIDER_CATALOG if p.get("url_env_key")}
+)
+_CUSTOM_ENV_KEY_RE = re.compile(r"^CUSTOM_[A-Z0-9_]+_(?:API_KEY|URL)$")
+
+
+def _is_allowed_env_key(key: str) -> bool:
+    return key in _ALLOWED_ENV_KEYS or bool(_CUSTOM_ENV_KEY_RE.match(key))
+
+
+OAUTH_PROVIDERS: list[dict[str, Any]] = [
+    {
+        "id": "claude",
+        "label": "Claude (Anthropic Pro / Max)",
+        "short_label": "Claude",
+        "description": "Anthropic OAuth · több fiók round-robin poolban",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-claude-login",
+    },
+    {
+        "id": "codex",
+        "label": "ChatGPT / GPT / Codex (OpenAI)",
+        "short_label": "ChatGPT / Codex",
+        "description": "OpenAI OAuth · Device Code ajánlott több fiókhoz",
+        "modes": ["device", "no_browser", "browser"],
+        "switch_mode": "device",
+        "flag": "-codex-login",
+        "device_flag": "-codex-device-login",
+    },
+    {
+        "id": "google_ultra",
+        "label": "Google AI Ultra / Gemini",
+        "short_label": "Google AI Ultra",
+        "description": "Google AI Ultra / Gemini OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-google-ultra-login",
+    },
+    {
+        "id": "antigravity",
+        "label": "Google Antigravity",
+        "short_label": "Antigravity",
+        "description": "Google Antigravity OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-antigravity-login",
+    },
+    {
+        "id": "xai",
+        "label": "Grok / xAI",
+        "short_label": "Grok / xAI",
+        "description": "xAI Grok OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-xai-login",
+    },
+    {
+        "id": "copilot",
+        "label": "GitHub Copilot",
+        "short_label": "GitHub Copilot",
+        "description": "GitHub Copilot Device OAuth",
+        "modes": ["device"],
+        "switch_mode": "device",
+        "device_flag": "-copilot-login",
+    },
+    {
+        "id": "kimi",
+        "label": "Kimi (Moonshot)",
+        "short_label": "Kimi",
+        "description": "Kimi OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-kimi-login",
+    },
+    {
+        "id": "devin",
+        "label": "Devin",
+        "short_label": "Devin",
+        "description": "Devin OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-devin-login",
+    },
+    {
+        "id": "meta",
+        "label": "Meta AI",
+        "short_label": "Meta AI",
+        "description": "Meta AI OAuth",
+        "modes": ["browser", "no_browser"],
+        "switch_mode": "no_browser",
+        "flag": "-meta-login",
+    },
+]
+_OAUTH_PROVIDER_MAP = {p["id"]: p for p in OAUTH_PROVIDERS}
+
+_SECRET_SANITIZE_RE = re.compile(r"(Bearer\s+)[^\s\"']+|(sk-[A-Za-z0-9_\-]{12,})", re.IGNORECASE)
+_OAUTH_URL_RE = re.compile(r"https://[^\s<>\"']+")
+_DEVICE_CODE_RE = re.compile(
+    r"(?:user[\s_-]*code|enter(?:\s+the)?\s+code|verification[\s_-]*code|code)\s*[:=\-]?\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b",
+    re.IGNORECASE,
+)
+_DEVICE_CODE_ALT_RE = re.compile(r"\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b")
+_SAVED_FILE_RE = re.compile(r"(?:Authentication saved to|Saving credentials to)\s+(.+)$", re.IGNORECASE)
+
+
+def _sanitize_log_line(line: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        if match.group(1):
+            return match.group(1) + "[REDACTED]"
+        return "[REDACTED_KEY]"
+    return _SECRET_SANITIZE_RE.sub(_repl, (line or "").strip())
+
+
+def _mask_secret(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 10:
+        return "••••••"
+    return f"{s[:4]}••••••{s[-4:]}"
+
+
+def _update_dotenv_file(
+    updates: dict[str, str],
+    clear_keys: list[str],
+    path: Path = ENV_FILE,
+) -> dict[str, Any]:
+    """Safely update/append/clear allowed keys in .env preserving comments and unrelated entries."""
+    clean_updates: dict[str, str] = {}
+    for k, v in (updates or {}).items():
+        key = str(k or "").strip()
+        if not _is_allowed_env_key(key):
+            continue
+        val = str(v or "").strip()
+        if val:
+            clean_updates[key] = val
+
+    clean_clears = {
+        str(k or "").strip()
+        for k in (clear_keys or [])
+        if _is_allowed_env_key(str(k or "").strip())
+    }
+    clean_clears -= set(clean_updates.keys())
+
+    if not clean_updates and not clean_clears:
+        return {"updated": [], "cleared": []}
+
+    with _ENV_LOCK:
+        existing_lines: list[str] = []
+        if path.is_file():
+            try:
+                existing_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                existing_lines = []
+
+        seen_updates: set[str] = set()
+        new_lines: list[str] = []
+        for raw_line in existing_lines:
+            stripped = raw_line.strip()
+            line_key: str | None = None
+            if stripped and not stripped.startswith("#"):
+                candidate = stripped[7:].strip() if stripped.startswith("export ") else stripped
+                if "=" in candidate:
+                    k_part = candidate.split("=", 1)[0].strip()
+                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k_part):
+                        line_key = k_part
+            if line_key and line_key in clean_updates:
+                new_lines.append(f"{line_key}={clean_updates[line_key]}")
+                seen_updates.add(line_key)
+            elif line_key and line_key in clean_clears:
+                new_lines.append(f"{line_key}=")
+            else:
+                new_lines.append(raw_line)
+
+        for key, val in clean_updates.items():
+            if key not in seen_updates:
+                new_lines.append(f"{key}={val}")
+
+        content = "\n".join(new_lines).rstrip("\n") + "\n"
+        tmp_path = path.parent / f"{path.name}.{os.getpid()}.tmp"
+        tmp_path.write_text(content, encoding="utf-8", newline="\n")
+        os.replace(tmp_path, path)
+
+        for key, val in clean_updates.items():
+            os.environ[key] = val
+            _DOTENV_LOADED_KEYS.add(key)
+        for key in clean_clears:
+            os.environ.pop(key, None)
+            _DOTENV_LOADED_KEYS.discard(key)
+
+    load_dotenv(path)
+    return {"updated": sorted(clean_updates.keys()), "cleared": sorted(clean_clears)}
+
+
+def _infer_oauth_provider_from_meta(filename: str, data: dict[str, Any]) -> str:
+    raw_type = str(data.get("type") or data.get("provider") or "").strip().lower()
+    stem = Path(filename).stem.lower()
+    combined = f"{raw_type} {stem}"
+    if "claude" in combined or "anthropic" in combined:
+        return "claude"
+    if "codex" in combined or "openai" in combined or "chatgpt" in combined:
+        return "codex"
+    if "antigravity" in combined:
+        return "antigravity"
+    if "google" in combined or "ultra" in combined or "gemini" in combined:
+        return "google_ultra"
+    if "copilot" in combined or "github" in combined:
+        return "copilot"
+    if "kimi" in combined:
+        return "kimi"
+    if "xai" in combined or "grok" in combined:
+        return "xai"
+    if "devin" in combined:
+        return "devin"
+    if "meta" in combined:
+        return "meta"
+    return raw_type or "other"
+
+
+_META_FILE_LOCK = threading.Lock()
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def _load_account_labels() -> dict[str, str]:
+    with _META_FILE_LOCK:
+        if not ACCOUNT_LABELS_FILE.is_file():
+            return {}
+        try:
+            raw = json.loads(ACCOUNT_LABELS_FILE.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw, dict):
+                return {str(k): str(v).strip() for k, v in raw.items() if str(v).strip()}
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+    return {}
+
+
+def _save_account_label(filename: str, label: str) -> None:
+    clean_file = str(filename or "").strip()
+    clean_label = str(label or "").strip()[:80]
+    if not clean_file:
+        return
+    with _META_FILE_LOCK:
+        data: dict[str, str] = {}
+        if ACCOUNT_LABELS_FILE.is_file():
+            try:
+                raw = json.loads(ACCOUNT_LABELS_FILE.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(raw, dict):
+                    data = {str(k): str(v).strip() for k, v in raw.items() if str(v).strip()}
+            except (OSError, ValueError, json.JSONDecodeError):
+                data = {}
+        if clean_label:
+            data[clean_file] = clean_label
+        else:
+            data.pop(clean_file, None)
+        _atomic_write_json(ACCOUNT_LABELS_FILE, data)
+
+
+def _delete_account_label(filename: str) -> None:
+    _save_account_label(filename, "")
+
+
+def _load_custom_api_providers() -> dict[str, Any]:
+    with _META_FILE_LOCK:
+        if not CUSTOM_API_PROVIDERS_FILE.is_file():
+            return {"entries": [], "builtin_labels": {}}
+        try:
+            raw = json.loads(CUSTOM_API_PROVIDERS_FILE.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw, dict):
+                entries = raw.get("entries") if isinstance(raw.get("entries"), list) else []
+                bl = raw.get("builtin_labels") if isinstance(raw.get("builtin_labels"), dict) else {}
+                return {"entries": entries, "builtin_labels": bl}
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+    return {"entries": [], "builtin_labels": {}}
+
+
+def _save_custom_api_providers(data: dict[str, Any]) -> None:
+    with _META_FILE_LOCK:
+        _atomic_write_json(CUSTOM_API_PROVIDERS_FILE, {
+            "entries": list(data.get("entries") or []),
+            "builtin_labels": dict(data.get("builtin_labels") or {}),
+        })
+
+
+def _cliproxy_auth_dirs() -> list[Path]:
+    return [
+        BASE_DIR / ".auth" / "cliproxy",
+        BASE_DIR / "configs" / ".auth" / "cliproxy",
+    ]
+
+
+_ACCOUNT_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
+_DATED_CLAUDE_RE = re.compile(r"^(?:[^/]+/)?claude-.*-202[45]\d{4}$", re.IGNORECASE)
+
+
+def _ensure_account_prefix(fpath: Path, meta: dict[str, Any]) -> str:
+    """Ensure CLIProxyAPI OAuth token JSON has a stable 'prefix' for per-account routing."""
+    import hashlib
+
+    existing = str(meta.get("prefix") or "").strip().lower()
+    if _ACCOUNT_PREFIX_RE.match(existing):
+        return existing
+
+    stem = fpath.stem.lower()
+    m = re.match(r"^(?:claude|codex|antigravity|google|copilot|kimi|xai|devin|meta)-([0-9a-f]{6,12})\b", stem)
+    if m:
+        prefix = f"acct-{m.group(1)}"
+    else:
+        prefix = f"acct-{hashlib.sha1(fpath.name.encode('utf-8')).hexdigest()[:8]}"
+
+    updated = dict(meta)
+    updated["prefix"] = prefix
+    try:
+        _atomic_write_json(fpath, updated)
+    except OSError:
+        pass
+    return prefix
+
+
+def _load_routing_config() -> dict[str, str]:
+    defaults = {
+        "primary": "",
+        "think": "",
+        "background": "",
+        "fallback1": "",
+        "fallback2": "",
+        "fallback3": "",
+        "claude_app_mode": "",
+    }
+    with _META_FILE_LOCK:
+        if ROUTING_CONFIG_FILE.is_file():
+            try:
+                raw = json.loads(ROUTING_CONFIG_FILE.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(raw, dict):
+                    for k in defaults:
+                        v = raw.get(k)
+                        if isinstance(v, str):
+                            defaults[k] = v.strip()
+                    return defaults
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+    # Fallback to live CCR SQLite Router values if routing_config.json doesn't exist yet
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
+        if db_path.is_file():
+            try:
+                con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=1.5)
+                row = con.execute("SELECT value_json FROM app_config WHERE key = 'default'").fetchone()
+                con.close()
+                if row:
+                    cfg = json.loads(row[0])
+                    r = cfg.get("Router") or {}
+                    defaults["primary"] = str(r.get("default") or "").strip()
+                    defaults["think"] = str(r.get("think") or "").strip()
+                    defaults["background"] = str(r.get("background") or "").strip()
+                    fb = (r.get("fallback") or {}).get("models") or []
+                    if isinstance(fb, list):
+                        if len(fb) > 0:
+                            defaults["fallback1"] = str(fb[0] or "").strip()
+                        if len(fb) > 1:
+                            defaults["fallback2"] = str(fb[1] or "").strip()
+                        if len(fb) > 2:
+                            defaults["fallback3"] = str(fb[2] or "").strip()
+            except Exception:
+                pass
+    return defaults
+
+
+def _save_routing_config(cfg: dict[str, Any]) -> dict[str, str]:
+    keys = ("primary", "think", "background", "fallback1", "fallback2", "fallback3", "claude_app_mode")
+    with _META_FILE_LOCK:
+        existing: dict[str, Any] = {}
+        if ROUTING_CONFIG_FILE.is_file():
+            try:
+                raw = json.loads(ROUTING_CONFIG_FILE.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(raw, dict):
+                    existing = raw
+            except (OSError, ValueError, json.JSONDecodeError):
+                existing = {}
+        cleaned: dict[str, str] = {}
+        for k in keys:
+            if k in cfg:
+                cleaned[k] = str(cfg.get(k) or "").strip()
+            else:
+                cleaned[k] = str(existing.get(k) or "").strip()
+        if cleaned["claude_app_mode"] not in ("", "native", "ccr_3p"):
+            cleaned["claude_app_mode"] = ""
+        _atomic_write_json(ROUTING_CONFIG_FILE, cleaned)
+    return cleaned
+
+
+_CCR_CLAUDE_APP_CONFIG_ID = "8f69f2f1-3275-4ad8-9317-4aa7e972f311"
+_CCR_SETTINGS_ENV_KEYS = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_BASE_URL",
+    "CLAUDE_AGENT_API_BASE_URL",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+    "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
+)
+
+
+def _get_ccr_gateway_api_key() -> str:
+    """Return the local CCR gateway API key from config.sqlite or env. Never log/expose."""
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
+        if db_path.is_file():
+            try:
+                con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=1.5)
+                row = con.execute(
+                    "SELECT encrypted_key FROM api_keys WHERE id = 'local-gateway' LIMIT 1"
+                ).fetchone()
+                if not row or not str(row[0] or "").strip():
+                    row = con.execute(
+                        "SELECT encrypted_key FROM api_keys WHERE encryption = 'plain' LIMIT 1"
+                    ).fetchone()
+                con.close()
+                if row and str(row[0] or "").strip():
+                    return str(row[0]).strip()
+            except Exception:
+                pass
+    return os.environ.get("CCR_API_KEY", "").strip()
+
+
+def _is_claude_desktop_running() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq Claude.exe", "/NH"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            creationflags=NO_WINDOW,
+        )
+        return "claude.exe" in (proc.stdout or "").lower()
+    except Exception:
+        return False
+
+
+def get_claude_app_mode_status() -> dict[str, Any]:
+    """Inspect whether regular Claude Desktop & CLI are in native mode or routed via CCR."""
+    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    claude_desktop_3p = False
+    if localappdata:
+        desk_cfg = Path(localappdata) / "Claude-3p" / "claude_desktop_config.json"
+        if desk_cfg.is_file():
+            try:
+                data = json.loads(desk_cfg.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(data, dict) and data.get("deploymentMode") == "3p":
+                    claude_desktop_3p = True
+            except Exception:
+                pass
+
+    claude_cli_ccr = False
+    settings_path = Path.home() / ".claude" / "settings.json"
+    if settings_path.is_file():
+        try:
+            sdata = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(sdata, dict):
+                env_map = sdata.get("env")
+                if isinstance(env_map, dict):
+                    base_url = str(env_map.get("ANTHROPIC_BASE_URL") or "").lower()
+                    if f"127.0.0.1:{ccr_port}" in base_url or f"localhost:{ccr_port}" in base_url:
+                        claude_cli_ccr = True
+                helper = str(sdata.get("apiKeyHelper") or "").lower()
+                if "claude-code-router" in helper or "ccr-claude-code-api-key" in helper:
+                    claude_cli_ccr = True
+        except Exception:
+            pass
+
+    return {
+        "mode": "ccr_3p" if (claude_desktop_3p or claude_cli_ccr) else "native",
+        "claude_desktop_3p": claude_desktop_3p,
+        "claude_cli_ccr": claude_cli_ccr,
+        "claude_desktop_running": _is_claude_desktop_running(),
+    }
+
+
+def _strip_ccr_from_claude_settings_dict(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    changed = False
+    helper = data.get("apiKeyHelper")
+    if isinstance(helper, str):
+        hl = helper.lower()
+        if "claude-code-router" in hl or "ccr-claude-code-api-key" in hl:
+            data.pop("apiKeyHelper", None)
+            changed = True
+    env_map = data.get("env")
+    if isinstance(env_map, dict):
+        for k in _CCR_SETTINGS_ENV_KEYS:
+            if k in env_map:
+                env_map.pop(k, None)
+                changed = True
+        for k in ("NO_PROXY", "no_proxy"):
+            if str(env_map.get(k) or "").strip() == "127.0.0.1,localhost,::1":
+                env_map.pop(k, None)
+                changed = True
+        if not env_map:
+            data.pop("env", None)
+            changed = True
+    return data, changed
+
+
+def _clean_claude_settings_to_native() -> None:
+    """Remove CCR gateway overrides from ~/.claude/settings.json while preserving ALL hooks & user keys."""
+    claude_dir = Path.home() / ".claude"
+    settings_path = claude_dir / "settings.json"
+    orig_path = claude_dir / "settings.json.ccr-original"
+    cleaned_settings: dict[str, Any] | None = None
+
+    if settings_path.is_file():
+        try:
+            raw = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw, dict):
+                cleaned_settings, changed = _strip_ccr_from_claude_settings_dict(dict(raw))
+                if changed:
+                    _atomic_write_json(settings_path, cleaned_settings)
+        except Exception:
+            cleaned_settings = None
+
+    # Keep CCR's original backup in sync so future CCR restores never drop newer hooks (SessionStart/UserPromptSubmit)
+    if orig_path.is_file() and isinstance(cleaned_settings, dict):
+        try:
+            _atomic_write_json(orig_path, cleaned_settings)
+        except Exception:
+            pass
+
+
+def _disable_claude_desktop_3p_files() -> None:
+    """Remove CCR 3P gateway pointers from Claude Desktop & CCR takeover metadata."""
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    if localappdata:
+        desk_cfg = Path(localappdata) / "Claude-3p" / "claude_desktop_config.json"
+        if desk_cfg.is_file():
+            try:
+                data = json.loads(desk_cfg.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(data, dict) and data.get("deploymentMode") == "3p":
+                    data.pop("deploymentMode", None)
+                    _atomic_write_json(desk_cfg, data)
+            except Exception:
+                pass
+
+        meta_path = Path(localappdata) / "Claude-3p" / "configLibrary" / "_meta.json"
+        if meta_path.is_file():
+            try:
+                mdata = json.loads(meta_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(mdata, dict) and mdata.get("appliedId") == _CCR_CLAUDE_APP_CONFIG_ID:
+                    mdata.pop("appliedId", None)
+                    _atomic_write_json(meta_path, mdata)
+            except Exception:
+                pass
+
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        ccr_dir = Path(appdata) / "claude-code-router"
+        backup_path = ccr_dir / "claude-app-gateway-backup.json"
+        if backup_path.is_file():
+            try:
+                backup_path.unlink()
+            except OSError:
+                pass
+
+        takeover_path = ccr_dir / "global-profile-takeover.json"
+        if takeover_path.is_file():
+            try:
+                tdata = json.loads(takeover_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(tdata, dict) and isinstance(tdata.get("profiles"), list):
+                    kept = [
+                        p for p in tdata["profiles"]
+                        if not (isinstance(p, dict) and p.get("agent") == "claude-code")
+                    ]
+                    if kept:
+                        tdata["profiles"] = kept
+                        _atomic_write_json(takeover_path, tdata)
+                    else:
+                        takeover_path.unlink()
+            except Exception:
+                pass
+
+
+def set_claude_app_mode(mode: str) -> dict[str, Any]:
+    """Switch regular Claude Desktop & CLI between native Anthropic mode and CCR 3P Gateway mode."""
+    norm = str(mode or "").strip().lower()
+    if norm not in ("native", "ccr_3p"):
+        return {"ok": False, "error": f"Érvénytelen mód: {mode}"}
+
+    cfg = _load_routing_config()
+    cfg["claude_app_mode"] = norm
+    _save_routing_config(cfg)
+
+    if norm == "native":
+        _clean_claude_settings_to_native()
+        _disable_claude_desktop_3p_files()
+
+    sync_res = _sync_and_reload_ccr()
+
+    if norm == "native":
+        _clean_claude_settings_to_native()
+        _disable_claude_desktop_3p_files()
+
+    return {
+        "ok": True,
+        "claude_app_mode": get_claude_app_mode_status(),
+        "sync": sync_res,
+        "catalog": build_models_catalog(),
+    }
+
+
+def _model_matches_oauth_provider(model_id: str, provider: str) -> bool:
+    low = model_id.lower()
+    if provider == "claude":
+        return "claude" in low
+    if provider == "codex":
+        return any(tok in low for tok in ("gpt", "codex", "o1", "o3", "o4"))
+    if provider in ("google_ultra", "antigravity"):
+        return any(tok in low for tok in ("gemini", "gemma"))
+    if provider == "xai":
+        return "grok" in low
+    if provider == "kimi":
+        return "kimi" in low or "moonshot" in low
+    return True
+
+
+def build_models_catalog() -> dict[str, Any]:
+    """Build grouped per-account, round-robin pool, and API provider model catalog."""
+    load_dotenv()
+    accounts = _list_cliproxy_oauth_accounts()
+    raw_live = _fetch_cliproxy_live_models()
+    unprefixed_live = [m for m in raw_live if "/" not in m]
+
+    has_nondated_claude = any(
+        "claude" in m.lower() and not _DATED_CLAUDE_RE.match(m)
+        for m in unprefixed_live
+    )
+    filtered_live = [
+        m for m in unprefixed_live
+        if not (has_nondated_claude and _DATED_CLAUDE_RE.match(m))
+    ]
+
+    groups: list[dict[str, Any]] = []
+    by_route: dict[str, dict[str, Any]] = {}
+
+    # 1. Per-account pinned OAuth groups (e.g. Claude · acct-xxxxxxxx)
+    provider_counts: dict[str, int] = {}
+    for acc in accounts:
+        pid = str(acc.get("provider") or "").lower()
+        provider_counts[pid] = provider_counts.get(pid, 0) + 1
+        prefix = str(acc.get("prefix") or "").strip()
+        if not prefix:
+            continue
+        display = str(acc.get("display_name") or acc.get("account_email") or acc.get("filename") or prefix)
+        email = str(acc.get("account_email") or "").strip()
+        p_label = str(acc.get("provider_label") or pid.title())
+        extra = f" ({email})" if email and email != display else ""
+        group_label = f"{p_label} · {display}{extra}"
+        matched = [m for m in filtered_live if _model_matches_oauth_provider(m, pid)]
+        if not matched:
+            continue
+        options = []
+        for m in matched:
+            route = f"cliproxy,{prefix}/{m}"
+            opt = {
+                "route": route,
+                "model": m,
+                "provider": group_label,
+                "label": f"{m} ({group_label})",
+                "account_filename": acc.get("filename", ""),
+                "account_prefix": prefix,
+            }
+            options.append(opt)
+            by_route[route] = opt
+        groups.append({
+            "group_id": f"acct:{prefix}",
+            "label": group_label,
+            "kind": "account",
+            "options": options,
+        })
+
+    # 2. Round-Robin pool groups per OAuth provider
+    for spec in OAUTH_PROVIDERS:
+        pid = spec["id"]
+        cnt = provider_counts.get(pid, 0)
+        if cnt == 0:
+            continue
+        matched = [m for m in filtered_live if _model_matches_oauth_provider(m, pid)]
+        if not matched:
+            continue
+        short_lbl = spec.get("short_label", spec["label"])
+        pool_label = f"{short_lbl} Pool (Round-Robin · {cnt} fiók)"
+        options = []
+        for m in matched:
+            route = f"cliproxy,{m}"
+            opt = {
+                "route": route,
+                "model": m,
+                "provider": f"{short_lbl} Pool",
+                "label": f"{m} ({short_lbl} Pool)",
+            }
+            options.append(opt)
+            by_route[route] = opt
+        groups.append({
+            "group_id": f"pool:{pid}",
+            "label": pool_label,
+            "kind": "pool",
+            "options": options,
+        })
+
+    # 3. Configured API provider groups (built-in + extra/custom)
+    ccr_cfg_path = BASE_DIR / "configs" / "ccr-config.json"
+    ccr_providers: list[dict[str, Any]] = []
+    if ccr_cfg_path.is_file():
+        try:
+            ccr_providers = (json.loads(ccr_cfg_path.read_text(encoding="utf-8", errors="replace")) or {}).get("Providers") or []
+        except Exception:
+            ccr_providers = []
+    ccr_models_by_name = {
+        str(p.get("name") or "").strip(): list(p.get("models") or [])
+        for p in ccr_providers
+        if isinstance(p, dict)
+    }
+
+    settings_meta = get_settings_providers_payload()
+    for api in (settings_meta.get("configured_apis") or []):
+        pid = str(api.get("provider_id") or "").strip()
+        if api.get("builtin"):
+            ccr_name = pid
+        else:
+            store_entries = (_load_custom_api_providers().get("entries") or [])
+            matched_entry = next((e for e in store_entries if isinstance(e, dict) and e.get("id") == api.get("entry_id")), None)
+            ccr_name = str((matched_entry or {}).get("name") or pid).strip()
+        models = list(api.get("models") or []) or ccr_models_by_name.get(ccr_name, [])
+        if ccr_name in ccr_models_by_name and api.get("builtin"):
+            seen_m = set(models)
+            for cm in ccr_models_by_name[ccr_name]:
+                if cm not in seen_m:
+                    models.append(cm)
+                    seen_m.add(cm)
+        if not models:
+            continue
+        disp = str(api.get("custom_label") or api.get("label") or pid)
+        api_pricing = str(api.get("pricing") or "custom")
+        api_pricing_label = str(api.get("pricing_label") or "Egyéni")
+        group_label = f"{disp} (API · {api_pricing_label})"
+        options = []
+        for m in models:
+            route = f"{ccr_name},{m}"
+            if str(m).endswith(":free"):
+                m_pricing, m_pricing_label = "free", "Ingyenes"
+            elif api_pricing == "freemium":
+                m_pricing, m_pricing_label = "paid", "Fizetős"
+            else:
+                m_pricing, m_pricing_label = api_pricing, api_pricing_label
+            opt = {
+                "route": route,
+                "model": m,
+                "provider": disp,
+                "label": f"{m} ({disp})",
+                "pricing": m_pricing,
+                "pricing_label": m_pricing_label,
+            }
+            options.append(opt)
+            by_route[route] = opt
+        groups.append({
+            "group_id": f"api:{api.get('entry_id') or pid}",
+            "label": group_label,
+            "kind": "api",
+            "pricing": api_pricing,
+            "pricing_label": api_pricing_label,
+            "options": options,
+        })
+
+    return {
+        "ok": True,
+        "groups": groups,
+        "by_route": by_route,
+        "routing": _load_routing_config(),
+        "claude_app_mode": get_claude_app_mode_status(),
+    }
+
+
+def _list_cliproxy_oauth_accounts() -> list[dict[str, Any]]:
+    """Return ONLY non-secret metadata for saved CLIProxyAPI OAuth token JSON files."""
+    labels = _load_account_labels()
+    accounts: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for auth_dir in _cliproxy_auth_dirs():
+        if not auth_dir.is_dir():
+            continue
+        try:
+            files = sorted(auth_dir.glob("*.json"), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for fpath in files:
+            if not fpath.is_file() or fpath.name in seen_names:
+                continue
+            seen_names.add(fpath.name)
+            meta: dict[str, Any] = {}
+            try:
+                parsed = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except (OSError, ValueError, json.JSONDecodeError):
+                meta = {}
+            prefix = _ensure_account_prefix(fpath, meta)
+            provider = _infer_oauth_provider_from_meta(fpath.name, meta)
+            account_email = ""
+            for field in ("email", "account_email", "user", "account_id", "username", "login"):
+                v = meta.get(field)
+                if isinstance(v, str) and v.strip():
+                    account_email = v.strip()
+                    break
+            custom_name = labels.get(fpath.name, "")
+            display_name = custom_name or account_email or fpath.stem
+            spec = _OAUTH_PROVIDER_MAP.get(provider)
+            try:
+                st = fpath.stat()
+                modified_at = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                size = int(st.st_size)
+            except OSError:
+                modified_at = ""
+                size = 0
+            accounts.append({
+                "filename": fpath.name,
+                "provider": provider,
+                "provider_label": spec["short_label"] if spec else provider.title(),
+                "switch_mode": spec.get("switch_mode", "browser") if spec else "browser",
+                "prefix": prefix,
+                "custom_name": custom_name,
+                "account_email": account_email,
+                "display_name": display_name,
+                "label": display_name,
+                "modified_at": modified_at,
+                "size": size,
+            })
+    return accounts
+
+
+def _delete_cliproxy_oauth_account(filename: str) -> tuple[bool, str]:
+    clean = str(filename or "").strip()
+    if (
+        not clean
+        or "/" in clean
+        or "\\" in clean
+        or ".." in clean
+        or not clean.lower().endswith(".json")
+    ):
+        return False, "Invalid account filename."
+    removed = False
+    for auth_dir in _cliproxy_auth_dirs():
+        if not auth_dir.is_dir():
+            continue
+        try:
+            root_resolved = auth_dir.resolve()
+            candidate = (auth_dir / clean).resolve()
+            if candidate.parent != root_resolved:
+                return False, "Forbidden path."
+            if candidate.is_file():
+                candidate.unlink()
+                removed = True
+        except OSError as exc:
+            return False, f"Failed to remove account file: {exc}"
+    if not removed:
+        return False, f"Account file not found: {clean}"
+    _delete_account_label(clean)
+    return True, f"Disconnected {clean}"
+
+
+def _fetch_cliproxy_live_models() -> list[str]:
+    import urllib.error
+    import urllib.request
+
+    load_dotenv()
+    port = int(os.environ.get("CLIPROXY_PORT", "8317") or "8317")
+    key = (os.environ.get("CLIPROXY_API_KEY") or "cliproxy-local-key").strip() or "cliproxy-local-key"
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/models",
+        headers={"Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(data, list):
+            seen: set[str] = set()
+            ids: list[str] = []
+            for item in data:
+                if isinstance(item, dict) and item.get("id"):
+                    mid = str(item["id"]).strip()
+                    if mid and mid not in seen:
+                        seen.add(mid)
+                        ids.append(mid)
+            return ids
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    return []
+
+
+def _find_ccr_cmd() -> str | None:
+    found = shutil.which("ccr.cmd")
+    if found:
+        return found
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            cand = Path(appdata) / "npm" / "ccr.cmd"
+            if cand.is_file():
+                return str(cand)
+    alt = shutil.which("ccr")
+    return alt
+
+
+def _sync_and_reload_ccr() -> dict[str, Any]:
+    """Run scripts/sync-ccr-config.py and restart claude-code-router cleanly."""
+    import urllib.error
+    import urllib.request
+
+    sync_script = BASE_DIR / "scripts" / "sync-ccr-config.py"
+    sync_output = ""
+    if sync_script.is_file():
+        py_bin = sys.executable or shutil.which("python") or "python"
+        if Path(py_bin).name.lower().startswith("claudemissioncontrol"):
+            py_bin = shutil.which("python") or "python"
+        try:
+            proc = subprocess.run(
+                [py_bin, str(sync_script)],
+                cwd=str(BASE_DIR),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+                creationflags=NO_WINDOW,
+            )
+            sync_output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        except Exception as exc:
+            sync_output = f"sync error: {exc}"
+
+    ccr_cmd = _find_ccr_cmd()
+    ccr_restarted = False
+    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
+    if ccr_cmd:
+        try:
+            subprocess.run(
+                ["cmd.exe", "/c", f'"{ccr_cmd}" stop'] if os.name == "nt" else [ccr_cmd, "stop"],
+                cwd=str(BASE_DIR),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                creationflags=NO_WINDOW,
+            )
+            stop_deadline = time.monotonic() + 4.0
+            while time.monotonic() < stop_deadline:
+                if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
+                    break
+                time.sleep(0.25)
+
+            if check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
+                appdata = os.environ.get("APPDATA", "")
+                svc_path = Path(appdata) / "claude-code-router" / "service.json" if appdata else None
+                svc_pid = 0
+                if svc_path and svc_path.is_file():
+                    try:
+                        svc = json.loads(svc_path.read_text(encoding="utf-8", errors="replace"))
+                        if isinstance(svc, dict) and isinstance(svc.get("pid"), int) and svc["pid"] > 0:
+                            svc_pid = svc["pid"]
+                    except Exception:
+                        svc_pid = 0
+                if svc_pid > 0:
+                    try:
+                        if os.name == "nt":
+                            subprocess.run(
+                                ["taskkill", "/F", "/T", "/PID", str(svc_pid)],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                timeout=6,
+                                creationflags=NO_WINDOW,
+                            )
+                        else:
+                            os.kill(svc_pid, signal.SIGTERM)
+                    except Exception:
+                        pass
+                    kill_deadline = time.monotonic() + 3.0
+                    while time.monotonic() < kill_deadline:
+                        if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
+                            break
+                        time.sleep(0.25)
+
+            launched_detached = False
+            if os.name == "nt":
+                ps_cmd = (
+                    "Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+                    f"-Arguments @{{ CommandLine = 'cmd.exe /c \"{ccr_cmd}\" start'; "
+                    f"CurrentDirectory = '{str(BASE_DIR)}' }} | Out-Null"
+                )
+                try:
+                    proc_ps = subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+                        cwd=str(BASE_DIR),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=8,
+                        creationflags=NO_WINDOW,
+                    )
+                    launched_detached = (proc_ps.returncode == 0)
+                except Exception:
+                    launched_detached = False
+            if not launched_detached:
+                flags = NO_WINDOW | (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
+                subprocess.Popen(
+                    ["cmd.exe", "/c", f'"{ccr_cmd}" start'] if os.name == "nt" else [ccr_cmd, "start"],
+                    cwd=str(BASE_DIR),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                )
+
+            deadline = time.monotonic() + 12.0
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{ccr_port}/health", timeout=1.5) as resp:
+                        if resp.status == 200:
+                            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                            if payload.get("status") == "running":
+                                ccr_restarted = True
+                                break
+                except (OSError, ValueError, urllib.error.URLError):
+                    pass
+                time.sleep(0.35)
+        except Exception:
+            ccr_restarted = False
+
+    try:
+        STATE.refresh_pool()
+    except Exception:
+        pass
+    _invalidate_usage_cache()
+
+    return {
+        "ok": True,
+        "sync_output": sync_output[-600:],
+        "ccr_restarted": ccr_restarted,
+    }
+
+
+class OAuthLoginManager:
+    """Thread-safe manager for a single active CLIProxyAPI OAuth login subprocess."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._cancelled = False
+        self._job: dict[str, Any] = {"status": "idle"}
+
+    def _build_flags(self, provider: str, mode: str) -> tuple[bool, list[str] | str]:
+        spec = _OAUTH_PROVIDER_MAP.get(provider)
+        if not spec:
+            return False, f"Unknown OAuth provider: {provider}"
+        modes = spec.get("modes") or []
+        if mode not in modes:
+            return False, f"Unsupported login mode '{mode}' for provider '{provider}'"
+        if mode == "device":
+            return True, [str(spec["device_flag"])]
+        flags = [str(spec["flag"])]
+        if mode == "no_browser":
+            flags.append("-no-browser")
+        return True, flags
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                **self._job,
+                "logs": list(self._job.get("logs", [])),
+            }
+
+    def cancel(self) -> dict[str, Any]:
+        with self._lock:
+            self._cancelled = True
+            proc = self._proc
+            self._proc = None
+            if self._job.get("status") in ("starting", "waiting"):
+                self._job["status"] = "cancelled"
+                self._job["finished_at"] = utc_now_iso()
+                self._job["error"] = "Cancelled by user."
+            snap = {**self._job, "logs": list(self._job.get("logs", []))}
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            except OSError:
+                pass
+        return snap
+
+    def _snapshot_token_mtimes(self) -> dict[str, float]:
+        snap: dict[str, float] = {}
+        for auth_dir in _cliproxy_auth_dirs():
+            if not auth_dir.is_dir():
+                continue
+            try:
+                for p in auth_dir.glob("*.json"):
+                    try:
+                        snap[p.name] = p.stat().st_mtime
+                    except OSError:
+                        pass
+            except OSError:
+                pass
+        return snap
+
+    def start(self, provider: str, mode: str, account_name: str = "") -> tuple[bool, dict[str, Any]]:
+        clean_provider = str(provider or "").strip().lower()
+        clean_mode = str(mode or "").strip().lower()
+        clean_name = str(account_name or "").strip()[:80]
+        ok, flags_or_err = self._build_flags(clean_provider, clean_mode)
+        if not ok:
+            return False, {"ok": False, "error": str(flags_or_err)}
+        flags = list(flags_or_err)
+
+        proxy_exe = BASE_DIR / "bin" / "cliproxyapi.exe"
+        proxy_cfg = BASE_DIR / "configs" / "cliproxy-config.yaml"
+        if not proxy_exe.is_file() or not proxy_cfg.is_file():
+            return False, {"ok": False, "error": "CLIProxyAPI binary or config missing."}
+
+        self.cancel()
+        before_mtimes = self._snapshot_token_mtimes()
+
+        cmd = [str(proxy_exe), "-config", str(proxy_cfg), *flags]
+        spec = _OAUTH_PROVIDER_MAP[clean_provider]
+        job_id = f"oauth-{short_id(8)}"
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=NO_WINDOW,
+            )
+        except OSError as exc:
+            return False, {"ok": False, "error": f"Failed to launch CLIProxyAPI: {exc}"}
+
+        with self._lock:
+            self._proc = proc
+            self._cancelled = False
+            self._job = {
+                "job_id": job_id,
+                "provider": clean_provider,
+                "provider_label": spec["label"],
+                "account_name": clean_name,
+                "mode": clean_mode,
+                "status": "waiting",
+                "auth_url": "",
+                "device_code": "",
+                "saved_file": "",
+                "error": "",
+                "logs": [],
+                "started_at": utc_now_iso(),
+                "finished_at": "",
+            }
+
+        reader = threading.Thread(
+            target=self._watch_process,
+            args=(job_id, proc, before_mtimes, clean_name),
+            name=f"oauth-login-{job_id}",
+            daemon=True,
+        )
+        reader.start()
+
+        # Brief wait so auth_url / device_code often arrives in the first HTTP response
+        deadline = time.monotonic() + 1.8
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._job.get("job_id") != job_id:
+                    break
+                if self._job.get("auth_url") or self._job.get("device_code") or self._job.get("status") not in ("starting", "waiting"):
+                    break
+            time.sleep(0.1)
+
+        return True, {"ok": True, "oauth_job": self.status()}
+
+    def _watch_process(
+        self,
+        job_id: str,
+        proc: subprocess.Popen[str],
+        before_mtimes: dict[str, float],
+        account_name: str,
+    ) -> None:
+        assert proc.stdout is not None
+        try:
+            for raw_line in proc.stdout:
+                sanitized = _sanitize_log_line(raw_line)
+                if not sanitized:
+                    continue
+                with self._lock:
+                    if self._job.get("job_id") != job_id:
+                        continue
+                    logs = self._job.setdefault("logs", [])
+                    logs.append(sanitized[:260])
+                    if len(logs) > 12:
+                        del logs[:-12]
+
+                    for match in _OAUTH_URL_RE.finditer(raw_line):
+                        url = match.group(0).rstrip(".,);")
+                        low = url.lower()
+                        if any(k in low for k in ("oauth", "authorize", "login", "device", "activate")):
+                            if "example.com" not in low and len(url) >= len(self._job.get("auth_url") or ""):
+                                self._job["auth_url"] = url
+
+                    if not self._job.get("device_code"):
+                        dc = _DEVICE_CODE_RE.search(raw_line) or (
+                            _DEVICE_CODE_ALT_RE.search(raw_line)
+                            if "code" in raw_line.lower()
+                            else None
+                        )
+                        if dc:
+                            self._job["device_code"] = dc.group(1).upper()
+
+                    sm = _SAVED_FILE_RE.search(raw_line)
+                    if sm:
+                        self._job["saved_file"] = Path(sm.group(1).strip()).name
+        except Exception:
+            pass
+        finally:
+            rc = proc.wait()
+            with self._lock:
+                is_current = self._job.get("job_id") == job_id
+                was_cancelled = self._cancelled
+                saved_file = str(self._job.get("saved_file") or "").strip()
+                if is_current:
+                    self._proc = None
+            if not is_current:
+                return
+            if was_cancelled:
+                with self._lock:
+                    self._job["status"] = "cancelled"
+                    self._job["finished_at"] = utc_now_iso()
+                return
+            if rc == 0:
+                if account_name:
+                    target_file = saved_file
+                    if not target_file:
+                        after_mtimes = self._snapshot_token_mtimes()
+                        changed = [
+                            (mt, fn)
+                            for fn, mt in after_mtimes.items()
+                            if fn not in before_mtimes or mt > before_mtimes[fn]
+                        ]
+                        if changed:
+                            changed.sort(reverse=True)
+                            target_file = changed[0][1]
+                    if target_file:
+                        _save_account_label(target_file, account_name)
+                        with self._lock:
+                            self._job["saved_file"] = target_file
+                sync_res = _sync_and_reload_ccr()
+                with self._lock:
+                    self._job["status"] = "success"
+                    self._job["finished_at"] = utc_now_iso()
+                    self._job["sync"] = sync_res
+            else:
+                with self._lock:
+                    logs = self._job.get("logs") or []
+                    self._job["status"] = "error"
+                    self._job["finished_at"] = utc_now_iso()
+                    self._job["error"] = logs[-1] if logs else f"CLIProxyAPI exited with code {rc}"
+
+
+OAUTH_MANAGER = OAuthLoginManager()
+atexit.register(OAUTH_MANAGER.cancel)
+
+
+def get_settings_providers_payload() -> dict[str, Any]:
+    load_dotenv()
+    accounts = _list_cliproxy_oauth_accounts()
+    by_provider: dict[str, list[dict[str, Any]]] = {}
+    for acc in accounts:
+        by_provider.setdefault(acc["provider"], []).append(acc)
+
+    oauth_providers = []
+    for spec in OAUTH_PROVIDERS:
+        pid = spec["id"]
+        oauth_providers.append({
+            "id": pid,
+            "label": spec["label"],
+            "short_label": spec.get("short_label", spec["label"]),
+            "description": spec["description"],
+            "modes": list(spec["modes"]),
+            "switch_mode": spec.get("switch_mode", spec["modes"][0]),
+            "accounts": by_provider.get(pid, []),
+        })
+
+    custom_store = _load_custom_api_providers()
+    builtin_labels = custom_store.get("builtin_labels") or {}
+    custom_entries = custom_store.get("entries") or []
+
+    configured_apis: list[dict[str, Any]] = []
+    for spec in API_PROVIDER_CATALOG:
+        if not spec.get("builtin"):
+            continue
+        pid = spec["id"]
+        env_key = spec.get("env_key", "")
+        url_env_key = spec.get("url_env_key", "")
+        raw_val = os.environ.get(env_key, "") if env_key else ""
+        raw_url = os.environ.get(url_env_key, "") if url_env_key else ""
+        has_key = is_configured_value(raw_val)
+        has_url = is_configured_value(raw_url)
+        if spec.get("needs_url"):
+            if not (has_url or has_key):
+                continue
+        elif not has_key:
+            continue
+        configured_apis.append({
+            "entry_id": f"builtin:{pid}",
+            "provider_id": pid,
+            "label": spec["label"],
+            "custom_label": str(builtin_labels.get(pid) or "").strip(),
+            "env_key": env_key,
+            "masked": _mask_secret(raw_val) if has_key else "",
+            "base_url": raw_url.strip() if spec.get("needs_url") else spec.get("base_url", ""),
+            "models": list(spec.get("models") or []),
+            "builtin": True,
+            "pricing": spec.get("pricing", "custom"),
+            "pricing_label": spec.get("pricing_label", "Egyéni"),
+        })
+
+    for entry in custom_entries:
+        if not isinstance(entry, dict):
+            continue
+        env_key = str(entry.get("env_key") or "").strip()
+        raw_val = os.environ.get(env_key, "") if env_key else ""
+        has_key = is_configured_value(raw_val)
+        pid = str(entry.get("provider_id") or "custom").strip()
+        cat_spec = _API_CATALOG_MAP.get(pid)
+        configured_apis.append({
+            "entry_id": str(entry.get("id") or ""),
+            "provider_id": pid,
+            "label": cat_spec["label"] if cat_spec else str(entry.get("name") or "Egyéni"),
+            "custom_label": str(entry.get("label") or "").strip(),
+            "env_key": env_key,
+            "masked": _mask_secret(raw_val) if has_key else "",
+            "base_url": str(entry.get("api_base_url") or "").strip(),
+            "models": list(entry.get("models") or []),
+            "builtin": False,
+            "pricing": cat_spec.get("pricing", "custom") if cat_spec else "custom",
+            "pricing_label": cat_spec.get("pricing_label", "Egyéni") if cat_spec else "Egyéni",
+        })
+
+    api_providers = []
+    for spec in API_KEY_PROVIDERS:
+        env_key = spec["env_key"]
+        raw_val = os.environ.get(env_key, "")
+        configured = is_configured_value(raw_val)
+        is_secret = bool(spec.get("secret", True))
+        api_providers.append({
+            "env_key": env_key,
+            "label": spec["label"],
+            "hint": spec["hint"],
+            "secret": is_secret,
+            "configured": configured,
+            "masked": (_mask_secret(raw_val) if is_secret else raw_val.strip()) if configured else "",
+            "value": ("" if is_secret else raw_val.strip()),
+        })
+
+    return {
+        "ok": True,
+        "oauth_providers": oauth_providers,
+        "accounts": accounts,
+        "total_accounts": len(accounts),
+        "api_catalog": [
+            {
+                "id": p["id"],
+                "label": p["label"],
+                "env_key": p.get("env_key", ""),
+                "base_url": p.get("base_url", ""),
+                "models": list(p.get("models") or []),
+                "builtin": bool(p.get("builtin")),
+                "needs_url": bool(p.get("needs_url")),
+                "needs_models": bool(p.get("needs_models")),
+                "is_custom": bool(p.get("is_custom")),
+                "pricing": p.get("pricing", "custom"),
+                "pricing_label": p.get("pricing_label", "Egyéni"),
+            }
+            for p in API_PROVIDER_CATALOG
+        ],
+        "configured_apis": configured_apis,
+        "api_providers": api_providers,
+        "oauth_job": OAUTH_MANAGER.status(),
+        "live_cliproxy_models": _fetch_cliproxy_live_models(),
+        "claude_app_mode": get_claude_app_mode_status(),
+    }
+
+
+_USAGE_CACHE_LOCK = threading.Lock()
+_USAGE_CACHE_TS: float = 0.0
+_USAGE_CACHE_DATA: dict[str, Any] | None = None
+_USAGE_CACHE_TTL_S = 120.0
+
+
+def _invalidate_usage_cache() -> None:
+    global _USAGE_CACHE_TS, _USAGE_CACHE_DATA
+    with _USAGE_CACHE_LOCK:
+        _USAGE_CACHE_TS = 0.0
+        _USAGE_CACHE_DATA = None
+
+
+def _safe_pct(remaining: float, limit: float) -> float:
+    if limit <= 0:
+        return 0.0
+    return max(0.0, min(100.0, round((remaining / limit) * 100.0, 1)))
+
+
+def _query_ccr_local_usage() -> dict[str, dict[str, Any]]:
+    """Read local CCR usage.sqlite (read-only) and aggregate requests/tokens/cost per provider."""
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return {}
+    db_path = Path(appdata) / "claude-code-router" / "usage.sqlite"
+    if not db_path.is_file():
+        return {}
+    today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    out: dict[str, dict[str, Any]] = {}
+    con: sqlite3.Connection | None = None
+    try:
+        con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=2.0)
+        cur = con.cursor()
+        rows = cur.execute(
+            "SELECT provider, created_at, total_tokens, cost_usd FROM usage_events"
+        ).fetchall()
+        for provider, created_at, total_tokens, cost_usd in rows:
+            pkey = str(provider or "").strip().lower()
+            if not pkey:
+                continue
+            bucket = out.setdefault(
+                pkey,
+                {
+                    "today_requests": 0,
+                    "today_tokens": 0,
+                    "today_cost_usd": 0.0,
+                    "total_requests": 0,
+                    "total_tokens": 0,
+                    "total_cost_usd": 0.0,
+                },
+            )
+            toks = int(total_tokens or 0)
+            cost = float(cost_usd or 0.0)
+            bucket["total_requests"] += 1
+            bucket["total_tokens"] += toks
+            bucket["total_cost_usd"] += cost
+            if str(created_at or "").startswith(today_prefix):
+                bucket["today_requests"] += 1
+                bucket["today_tokens"] += toks
+                bucket["today_cost_usd"] += cost
+        for bucket in out.values():
+            bucket["today_cost_usd"] = round(bucket["today_cost_usd"], 6)
+            bucket["total_cost_usd"] = round(bucket["total_cost_usd"], 6)
+    except Exception:
+        return out
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
+    return out
+
+
+def _find_oauth_token_file(filename: str) -> Path | None:
+    clean = str(filename or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or not clean.lower().endswith(".json"):
+        return None
+    for auth_dir in _cliproxy_auth_dirs():
+        cand = auth_dir / clean
+        try:
+            if cand.is_file() and cand.resolve().parent == auth_dir.resolve():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    tok = str(meta.get("access_token") or "").strip()
+    if not tok and isinstance(meta.get("token"), dict):
+        tok = str(meta["token"].get("access_token") or "").strip()
+    tier = str(meta.get("rate_limit_tier") or meta.get("organization_type") or "").strip()
+    if not tok:
+        return {"status": "error", "tier": tier, "error": "Hiányzó access_token", "meters": []}
+    req = urllib.request.Request(
+        "https://api.anthropic.com/api/oauth/usage",
+        headers={
+            "Authorization": f"Bearer {tok}",
+            "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "claude-cli/2.1.354 (external, cli)",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return {"status": "error", "tier": tier, "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "tier": tier, "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    meters: list[dict[str, Any]] = []
+    for key, label in (("five_hour", "5 órás keret"), ("seven_day", "7 napos keret")):
+        win = data.get(key)
+        if not isinstance(win, dict):
+            continue
+        util = win.get("utilization_precise")
+        if not isinstance(util, (int, float)):
+            util = win.get("utilization")
+        if isinstance(util, (int, float)):
+            used_pct = max(0.0, min(100.0, round(float(util), 1)))
+            rem_pct = max(0.0, min(100.0, round(100.0 - used_pct, 1)))
+            meters.append({
+                "label": label,
+                "used_pct": used_pct,
+                "remaining_pct": rem_pct,
+                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "resets_at": str(win.get("resets_at") or ""),
+            })
+    return {
+        "status": "ok" if meters else "unsupported",
+        "tier": tier,
+        "meters": meters,
+        "note": "" if meters else "Nem érkezett kvóta adat.",
+    }
+
+
+def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    tokens_obj = meta.get("tokens") if isinstance(meta.get("tokens"), dict) else {}
+    tok = str(meta.get("access_token") or tokens_obj.get("access_token") or "").strip()
+    acc_id = str(meta.get("account_id") or tokens_obj.get("account_id") or "").strip()
+    if not tok:
+        return {"status": "error", "error": "Hiányzó access_token", "meters": []}
+    headers = {
+        "Authorization": f"Bearer {tok}",
+        "User-Agent": "codex-cli",
+        "Accept": "application/json",
+    }
+    if acc_id:
+        headers["ChatGPT-Account-Id"] = acc_id
+    req = urllib.request.Request("https://chatgpt.com/backend-api/wham/usage", headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return {"status": "error", "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    rl = data.get("rate_limit") if isinstance(data.get("rate_limit"), dict) else {}
+    rls = data.get("rate_limits") if isinstance(data.get("rate_limits"), dict) else {}
+    meters: list[dict[str, Any]] = []
+    for win_obj, label in (
+        (rl.get("primary_window") or rls.get("primary"), "5 órás keret"),
+        (rl.get("secondary_window") or rls.get("secondary"), "7 napos keret"),
+    ):
+        if not isinstance(win_obj, dict):
+            continue
+        used = win_obj.get("used_percent")
+        if isinstance(used, (int, float)):
+            used_pct = max(0.0, min(100.0, round(float(used), 1)))
+            rem_pct = max(0.0, min(100.0, round(100.0 - used_pct, 1)))
+            reset_raw = win_obj.get("reset_at") or win_obj.get("resets_at") or ""
+            meters.append({
+                "label": label,
+                "used_pct": used_pct,
+                "remaining_pct": rem_pct,
+                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "resets_at": reset_raw,
+            })
+    tier = str(data.get("plan_type") or "").strip()
+    credits_obj = data.get("credits") if isinstance(data.get("credits"), dict) else {}
+    balance = credits_obj.get("balance")
+    summary = f"Kredit egyenleg: {balance}" if balance not in (None, "", 0, "0") else ""
+    return {
+        "status": "ok" if meters or summary else "unsupported",
+        "tier": tier,
+        "summary": summary,
+        "meters": meters,
+        "note": "" if (meters or summary) else "Nem érkezett kvóta adat.",
+    }
+
+
+def _fetch_oauth_account_usage(acc: dict[str, Any]) -> dict[str, Any]:
+    filename = str(acc.get("filename") or "")
+    provider = str(acc.get("provider") or "").lower()
+    fpath = _find_oauth_token_file(filename)
+    if fpath is None:
+        return {"status": "error", "error": "Token fájl nem található", "meters": []}
+    try:
+        meta = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
+        if not isinstance(meta, dict):
+            meta = {}
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {"status": "error", "error": "Token fájl nem olvasható", "meters": []}
+
+    if provider == "claude":
+        return _fetch_claude_account_usage(meta)
+    if provider == "codex":
+        return _fetch_codex_account_usage(meta)
+
+    exp = str(meta.get("expired") or meta.get("expires_at") or "").strip()
+    return {
+        "status": "unsupported",
+        "note": "Ez a szolgáltató nem ad vissza külső kvóta API-t.",
+        "summary": f"Token lejárat: {exp}" if exp else "",
+        "meters": [],
+    }
+
+
+def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    headers = {"Authorization": f"Bearer {api_key}"}
+    meters: list[dict[str, Any]] = []
+    summary_parts: list[str] = []
+    try:
+        req = urllib.request.Request("https://openrouter.ai/api/v1/key", headers=headers)
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            key_data = (json.loads(resp.read().decode("utf-8", errors="replace")) or {}).get("data") or {}
+    except urllib.error.HTTPError as exc:
+        return {"status": "error", "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    free_daily = key_data.get("free_model_daily_requests")
+    if isinstance(free_daily, dict):
+        limit = float(free_daily.get("limit") or 0)
+        rem = float(free_daily.get("remaining") or 0)
+        used = float(free_daily.get("used") or 0)
+        if limit > 0:
+            rem_pct = _safe_pct(rem, limit)
+            meters.append({
+                "label": "Napi free keret",
+                "used_pct": round(100.0 - rem_pct, 1),
+                "remaining_pct": rem_pct,
+                "detail": f"{int(rem)} / {int(limit)} kérés maradt ({int(used)} használva)",
+                "resets_at": "",
+            })
+
+    lim = key_data.get("limit")
+    lim_rem = key_data.get("limit_remaining")
+    if isinstance(lim, (int, float)) and lim > 0 and isinstance(lim_rem, (int, float)):
+        rem_pct = _safe_pct(float(lim_rem), float(lim))
+        meters.append({
+            "label": "Kredit limit",
+            "used_pct": round(100.0 - rem_pct, 1),
+            "remaining_pct": rem_pct,
+            "detail": f"${lim_rem:.2f} / ${lim:.2f} maradt",
+            "resets_at": "",
+        })
+
+    try:
+        req2 = urllib.request.Request("https://openrouter.ai/api/v1/credits", headers=headers)
+        with urllib.request.urlopen(req2, timeout=4.0) as resp2:
+            cred = (json.loads(resp2.read().decode("utf-8", errors="replace")) or {}).get("data") or {}
+        total_c = float(cred.get("total_credits") or 0)
+        total_u = float(cred.get("total_usage") or 0)
+        if total_c > 0:
+            summary_parts.append(f"Kredit: ${max(0.0, total_c - total_u):.2f} / ${total_c:.2f}")
+    except Exception:
+        pass
+
+    return {
+        "status": "ok" if meters or summary_parts else "unsupported",
+        "summary": " · ".join(summary_parts),
+        "meters": meters,
+    }
+
+
+def _fetch_cerebras_usage(api_key: str) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://api.cerebras.ai/v1/chat/completions",
+        data=json.dumps({
+            "model": "qwen-3.8-27b",
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "."}],
+        }).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "curl/8.0",
+        },
+        method="POST",
+    )
+    rl: dict[str, str] = {}
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            rl = {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        rl = {k.lower(): v for k, v in exc.headers.items()}
+        if not rl.get("x-ratelimit-limit-requests-day"):
+            return {"status": "error", "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    meters: list[dict[str, Any]] = []
+    for rem_k, lim_k, label, unit in (
+        ("x-ratelimit-remaining-requests-day", "x-ratelimit-limit-requests-day", "Napi kérések", "kérés"),
+        ("x-ratelimit-remaining-tokens-day", "x-ratelimit-limit-tokens-day", "Napi tokenek", "token"),
+        ("x-ratelimit-remaining-requests-minute", "x-ratelimit-limit-requests-minute", "Perc kérések", "kérés"),
+    ):
+        try:
+            rem = float(rl.get(rem_k, ""))
+            lim = float(rl.get(lim_k, ""))
+        except ValueError:
+            continue
+        if lim > 0:
+            rem_pct = _safe_pct(rem, lim)
+            meters.append({
+                "label": label,
+                "used_pct": round(100.0 - rem_pct, 1),
+                "remaining_pct": rem_pct,
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt".replace(",", " "),
+                "resets_at": "",
+            })
+    return {"status": "ok" if meters else "unsupported", "meters": meters}
+
+
+def _fetch_groq_usage(api_key: str) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/chat/completions",
+        data=json.dumps({
+            "model": "qwen/qwen3.8-27b",
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "."}],
+        }).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "curl/8.0",
+        },
+        method="POST",
+    )
+    rl: dict[str, str] = {}
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            rl = {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        rl = {k.lower(): v for k, v in exc.headers.items()}
+        if not rl.get("x-ratelimit-limit-requests"):
+            return {"status": "error", "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    meters: list[dict[str, Any]] = []
+    for rem_k, lim_k, rst_k, label, unit in (
+        ("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests", "Kérések", "kérés"),
+        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens", "x-ratelimit-reset-tokens", "Token / perc", "token"),
+    ):
+        try:
+            rem = float(rl.get(rem_k, ""))
+            lim = float(rl.get(lim_k, ""))
+        except ValueError:
+            continue
+        if lim > 0:
+            rem_pct = _safe_pct(rem, lim)
+            rst = rl.get(rst_k, "")
+            extra = f" (reset: {rst})" if rst else ""
+            meters.append({
+                "label": label,
+                "used_pct": round(100.0 - rem_pct, 1),
+                "remaining_pct": rem_pct,
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt{extra}".replace(",", " "),
+                "resets_at": "",
+            })
+    return {"status": "ok" if meters else "unsupported", "meters": meters}
+
+
+def _fetch_deepseek_usage(api_key: str) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(
+        "https://api.deepseek.com/user/balance",
+        headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return {"status": "error", "error": f"HTTP {exc.code}", "meters": []}
+    except Exception as exc:
+        return {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+    infos = data.get("balance_infos") if isinstance(data.get("balance_infos"), list) else []
+    parts = [
+        f"{item.get('total_balance')} {item.get('currency', '')}".strip()
+        for item in infos
+        if isinstance(item, dict) and item.get("total_balance") is not None
+    ]
+    return {
+        "status": "ok" if parts else "unsupported",
+        "summary": f"Egyenleg: {' · '.join(parts)}" if parts else "",
+        "meters": [],
+    }
+
+
+def _fetch_api_provider_usage(api_entry: dict[str, Any]) -> dict[str, Any]:
+    pid = str(api_entry.get("provider_id") or "").lower()
+    env_key = str(api_entry.get("env_key") or "").strip()
+    api_key = os.environ.get(env_key, "").strip() if env_key else ""
+    if not api_key:
+        return {"status": "unsupported", "meters": [], "note": "Nincs megadva API kulcs."}
+    if pid == "openrouter":
+        return _fetch_openrouter_usage(api_key)
+    if pid == "cerebras":
+        return _fetch_cerebras_usage(api_key)
+    if pid == "groq":
+        return _fetch_groq_usage(api_key)
+    if pid == "deepseek":
+        return _fetch_deepseek_usage(api_key)
+    return {
+        "status": "local_only",
+        "note": "Ez a szolgáltató nem ad külső egyenleg API-t (helyi CCR statisztika alább).",
+        "meters": [],
+    }
+
+
+def get_settings_usage_payload(force_refresh: bool = False) -> dict[str, Any]:
+    global _USAGE_CACHE_TS, _USAGE_CACHE_DATA
+    now = time.monotonic()
+    with _USAGE_CACHE_LOCK:
+        if (
+            not force_refresh
+            and _USAGE_CACHE_DATA is not None
+            and (now - _USAGE_CACHE_TS) < _USAGE_CACHE_TTL_S
+        ):
+            return {**_USAGE_CACHE_DATA, "cached": True}
+
+    load_dotenv()
+    settings_meta = get_settings_providers_payload()
+    accounts = list(settings_meta.get("accounts") or [])
+    configured_apis = list(settings_meta.get("configured_apis") or [])
+    ccr_by_provider = _query_ccr_local_usage()
+
+    accounts_usage: dict[str, dict[str, Any]] = {}
+    apis_usage: dict[str, dict[str, Any]] = {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        acc_futs = {
+            acc["filename"]: pool.submit(_fetch_oauth_account_usage, acc)
+            for acc in accounts
+            if acc.get("filename")
+        }
+        api_futs = {
+            api["entry_id"]: pool.submit(_fetch_api_provider_usage, api)
+            for api in configured_apis
+            if api.get("entry_id")
+        }
+
+        for fn, fut in acc_futs.items():
+            try:
+                accounts_usage[fn] = fut.result(timeout=7.0)
+            except Exception as exc:
+                accounts_usage[fn] = {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+
+        for api in configured_apis:
+            eid = api.get("entry_id")
+            if not eid:
+                continue
+            try:
+                res = dict(api_futs[eid].result(timeout=7.0))
+            except Exception as exc:
+                res = {"status": "error", "error": _sanitize_log_line(str(exc))[:120], "meters": []}
+            ccr_key = str(api.get("provider_id") or "").lower()
+            ccr_stats = ccr_by_provider.get(ccr_key) or {}
+            res["ccr_today_requests"] = int(ccr_stats.get("today_requests") or 0)
+            res["ccr_today_tokens"] = int(ccr_stats.get("today_tokens") or 0)
+            res["ccr_today_cost_usd"] = float(ccr_stats.get("today_cost_usd") or 0.0)
+            res["ccr_total_requests"] = int(ccr_stats.get("total_requests") or 0)
+            res["ccr_total_tokens"] = int(ccr_stats.get("total_tokens") or 0)
+            apis_usage[eid] = res
+
+    payload = {
+        "ok": True,
+        "fetched_at": utc_now_iso(),
+        "cached": False,
+        "accounts": accounts_usage,
+        "apis": apis_usage,
+        "ccr_by_provider": ccr_by_provider,
+    }
+    with _USAGE_CACHE_LOCK:
+        _USAGE_CACHE_DATA = payload
+        _USAGE_CACHE_TS = time.monotonic()
+    return payload
+
+
 class MissionControlState:
     def __init__(self) -> None:
         self.lock = threading.RLock()
+        self._save_lock = threading.Lock()
+        self._loading = True
         self.project_dir: str = str(BASE_DIR)
+        self.ui_prefs: dict[str, Any] = {"visual_mode": "normal"}
         self.demo_running: bool = False
         self.agents: dict[str, dict[str, Any]] = {}
         self.simulated_agents: set[str] = set()
@@ -445,23 +3094,174 @@ class MissionControlState:
         self.demo_stop_event = threading.Event()
         self.demo_thread: threading.Thread | None = None
         self.demo_run_id: int = 0
+        self._watcher_reset_epoch: float | None = None
+        self._watcher_offsets: dict[str, int] = {}
+        self._watcher_last_agent_text: dict[str, str] = {}
+        self._watcher_stop_event = threading.Event()
+        self._watcher_thread: threading.Thread | None = None
         self.max_messages_per_agent = 200
         self.max_activities = 300
         self.max_permissions = 100
 
+        self._load_state()
+        self._loading = False
+
         self.worktrees = scan_worktrees(self.project_dir)
         self.pool = scan_pool()
-        self.add_activity(
-            "system",
-            "Mission Control server initialized and listening for Claude Code hooks.",
-            agent_id="system",
-            agent_name="System",
-            broadcast=False,
-        )
+        if not self.activities:
+            self.add_activity(
+                "system",
+                "Mission Control server initialized and listening for Claude Code hooks.",
+                agent_id="system",
+                agent_name="System",
+                broadcast=False,
+                persist=False,
+            )
+
+    def _serialize_agent_for_disk(self, agent: dict[str, Any]) -> dict[str, Any]:
+        cleaned = {
+            k: v
+            for k, v in agent.items()
+            if k != "_lock" and not str(k).startswith("_")
+        }
+        raw_msgs = agent.get("messages")
+        if isinstance(raw_msgs, list):
+            cleaned["messages"] = [dict(m) for m in raw_msgs[-PERSIST_MAX_MESSAGES:]]
+        else:
+            cleaned["messages"] = []
+        return cleaned
+
+    def _load_state(self) -> None:
+        if not STATE_FILE.is_file():
+            return
+        try:
+            raw = STATE_FILE.read_text(encoding="utf-8")
+            data = json.loads(raw)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return
+        if not isinstance(data, dict):
+            return
+
+        proj = data.get("project_dir")
+        if isinstance(proj, str) and proj.strip() and os.path.isdir(proj.strip()):
+            self.project_dir = str(Path(proj.strip()).resolve())
+
+        prefs = data.get("ui_prefs")
+        if isinstance(prefs, dict):
+            mode = str(prefs.get("visual_mode") or "").strip().lower()
+            if mode in VALID_VISUAL_MODES:
+                self.ui_prefs["visual_mode"] = mode
+
+        raw_agents = data.get("agents")
+        agent_items: list[dict[str, Any]] = []
+        if isinstance(raw_agents, dict):
+            for aid, item in raw_agents.items():
+                if isinstance(item, dict):
+                    copied = dict(item)
+                    copied.setdefault("id", str(aid))
+                    agent_items.append(copied)
+        elif isinstance(raw_agents, list):
+            for item in raw_agents:
+                if isinstance(item, dict) and item.get("id"):
+                    agent_items.append(dict(item))
+
+        for item in agent_items:
+            aid = str(item.get("id") or "").strip()
+            if not aid:
+                continue
+            status = str(item.get("status") or "Waiting").strip()
+            if status in ("Running", "Blocked"):
+                status = "Waiting"
+            elif status not in ("Waiting", "Completed"):
+                status = "Waiting"
+            msgs_raw = item.get("messages")
+            msgs: list[dict[str, Any]] = []
+            if isinstance(msgs_raw, list):
+                for m in msgs_raw[-PERSIST_MAX_MESSAGES:]:
+                    if isinstance(m, dict):
+                        msgs.append({
+                            "id": str(m.get("id") or f"msg-{short_id(10)}"),
+                            "sender": str(m.get("sender") or "system"),
+                            "text": str(m.get("text") or ""),
+                            "ts": str(m.get("ts") or utc_now_iso()),
+                        })
+            self.agents[aid] = {
+                "id": aid,
+                "name": str(item.get("name") or aid.replace("-", " ").title()),
+                "role": str(item.get("role") or "Subagent"),
+                "parent_id": item.get("parent_id", None),
+                "model": str(item.get("model") or "claude-sonnet-4-5"),
+                "provider": str(item.get("provider") or "Claude Code"),
+                "status": status,
+                "worktree": str(item.get("worktree") or "main"),
+                "worktree_path": str(item.get("worktree_path") or self.project_dir),
+                "last_tool": str(item.get("last_tool") or ""),
+                "session_id": item.get("session_id"),
+                "route_primary": str(item.get("route_primary") or ""),
+                "route_fallback_1": str(item.get("route_fallback_1") or ""),
+                "route_fallback_2": str(item.get("route_fallback_2") or ""),
+                "route_fallback_3": str(item.get("route_fallback_3") or ""),
+                "route_primary_label": str(item.get("route_primary_label") or ""),
+                "route_fallback_1_label": str(item.get("route_fallback_1_label") or ""),
+                "route_fallback_2_label": str(item.get("route_fallback_2_label") or ""),
+                "route_fallback_3_label": str(item.get("route_fallback_3_label") or ""),
+                "updated_at": str(item.get("updated_at") or utc_now_iso()),
+                "messages": msgs,
+            }
+
+        raw_acts = data.get("activities")
+        if isinstance(raw_acts, list):
+            for entry in raw_acts[:PERSIST_MAX_ACTIVITIES]:
+                if isinstance(entry, dict) and "message" in entry:
+                    self.activities.append(dict(entry))
+
+        reset_epoch = data.get("watcher_reset_epoch")
+        if isinstance(reset_epoch, (int, float)):
+            self._watcher_reset_epoch = float(reset_epoch)
+
+        raw_offsets = data.get("watcher_offsets")
+        if isinstance(raw_offsets, dict):
+            for k, v in raw_offsets.items():
+                if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    self._watcher_offsets[k] = max(0, int(v))
+
+    def _save_state(self) -> None:
+        if self._loading:
+            return
+        with self.lock:
+            payload = {
+                "version": 1,
+                "saved_at": utc_now_iso(),
+                "project_dir": self.project_dir,
+                "ui_prefs": dict(self.ui_prefs),
+                "agents": {
+                    aid: self._serialize_agent_for_disk(agent)
+                    for aid, agent in self.agents.items()
+                },
+                "activities": [dict(a) for a in self.activities[:PERSIST_MAX_ACTIVITIES]],
+                "watcher_reset_epoch": self._watcher_reset_epoch,
+                "watcher_offsets": dict(self._watcher_offsets),
+            }
+        try:
+            serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+        except (TypeError, ValueError):
+            return
+        with self._save_lock:
+            try:
+                STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = STATE_FILE.parent / f"{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                tmp_path.write_text(serialized, encoding="utf-8")
+                os.replace(tmp_path, STATE_FILE)
+            except OSError:
+                try:
+                    if 'tmp_path' in locals() and tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError:
+                    pass
 
     def _clone_agent(self, agent: dict[str, Any]) -> dict[str, Any]:
         return {
-            **agent,
+            **{k: v for k, v in agent.items() if k != "_lock"},
             "messages": [dict(m) for m in agent.get("messages", [])],
         }
 
@@ -472,6 +3272,7 @@ class MissionControlState:
             perms_list.reverse()  # newest first
             return {
                 "project_dir": self.project_dir,
+                "ui_prefs": dict(self.ui_prefs),
                 "demo_running": self.demo_running,
                 "agents": agents_list,
                 "permissions": perms_list,
@@ -479,6 +3280,470 @@ class MissionControlState:
                 "worktrees": [dict(w) for w in self.worktrees],
                 "pool": {k: dict(v) for k, v in self.pool.items()},
             }
+
+    def set_ui_prefs(self, visual_mode: str) -> tuple[bool, dict[str, Any]]:
+        mode = (visual_mode or "").strip().lower()
+        if mode not in VALID_VISUAL_MODES:
+            return False, {
+                "ok": False,
+                "error": f"visual_mode must be one of {list(VALID_VISUAL_MODES)}",
+            }
+        with self.lock:
+            self.ui_prefs["visual_mode"] = mode
+            prefs_copy = dict(self.ui_prefs)
+        self._save_state()
+        self.broadcast("prefs_update", prefs_copy)
+        return True, {"ok": True, "ui_prefs": prefs_copy}
+
+    def reset_state(self) -> dict[str, Any]:
+        self.stop_demo(silent=True)
+        with self.lock:
+            pending_events = list(self.permission_events.items())
+            for rid, perm in self.permissions.items():
+                if perm.get("status") == "pending":
+                    perm["status"] = "timeout"
+                    self.permission_decisions[rid] = {
+                        "decision": "timeout",
+                        "reason": "Session cleared by user",
+                    }
+            self.agents.clear()
+            self.simulated_agents.clear()
+            self.permissions.clear()
+            self.permission_events.clear()
+            self.permission_decisions.clear()
+            self.activities.clear()
+            self._watcher_reset_epoch = time.time()
+            self._watcher_last_agent_text.clear()
+        self._snapshot_current_claude_desktop_offsets()
+        for _, ev in pending_events:
+            ev.set()
+        self._save_state()
+        self.broadcast("state_snapshot", self.snapshot())
+        return {"ok": True}
+
+    def _snapshot_current_claude_desktop_offsets(self) -> None:
+        """Record EOF offsets for all existing Claude Desktop audit.jsonl files."""
+        updates: dict[str, int] = {}
+        for root in _claude_desktop_session_roots():
+            try:
+                audit_files = list(root.glob("*/*/*/audit.jsonl"))
+            except OSError:
+                continue
+            for audit_path in audit_files:
+                try:
+                    updates[str(audit_path)] = audit_path.stat().st_size
+                except OSError:
+                    continue
+        if updates:
+            with self.lock:
+                self._watcher_offsets.update(updates)
+
+    def _find_claude_desktop_meta(self, audit_path: Path) -> dict[str, Any]:
+        short_id = audit_path.parent.name
+        parent_dir = audit_path.parent.parent
+        try:
+            matches = sorted(parent_dir.glob(f"local_{short_id}*.json"))
+        except OSError:
+            return {}
+        for meta_path in matches:
+            try:
+                parsed = json.loads(meta_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    return parsed
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+        return {}
+
+    def _extract_user_message_text(self, content: Any) -> str:
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    txt = str(block.get("text") or "").strip()
+                    if txt:
+                        parts.append(txt)
+            return "\n".join(parts).strip()
+        return ""
+
+    def start_watchers(self) -> None:
+        """Start background Claude Desktop session watcher (idempotent)."""
+        if os.environ.get("MISSION_CONTROL_DISABLE_WATCHERS") == "1":
+            return
+        with self.lock:
+            if self._watcher_thread is not None and self._watcher_thread.is_alive():
+                return
+            self._watcher_stop_event.clear()
+            thread = threading.Thread(
+                target=self._claude_desktop_watcher_loop,
+                name="claude-desktop-watcher",
+                daemon=True,
+            )
+            self._watcher_thread = thread
+            thread.start()
+
+    def stop_watchers(self) -> None:
+        """Stop background Claude Desktop session watcher."""
+        self._watcher_stop_event.set()
+        with self.lock:
+            thread = self._watcher_thread
+            self._watcher_thread = None
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+
+    def _claude_desktop_watcher_loop(self) -> None:
+        while not self._watcher_stop_event.is_set():
+            try:
+                self.sync_claude_desktop_sessions()
+            except Exception:
+                pass
+            if self._watcher_stop_event.wait(1.0):
+                break
+
+    def sync_claude_desktop_sessions(self) -> None:
+        """Poll Claude Desktop local-agent-mode audit.jsonl files and mirror live events."""
+        stale_cutoff = time.time() - (12 * 3600)
+        offsets_dirty = False
+
+        for root in _claude_desktop_session_roots():
+            try:
+                audit_files = sorted(root.glob("*/*/*/audit.jsonl"))
+            except OSError:
+                continue
+
+            for audit_path in audit_files:
+                try:
+                    stat = audit_path.stat()
+                except OSError:
+                    continue
+
+                meta = self._find_claude_desktop_meta(audit_path)
+                if meta.get("isArchived") is True:
+                    continue
+
+                key = str(audit_path)
+                short_sess_id = audit_path.parent.name
+                agent_id = f"claude-desktop-{short_sess_id}"
+                default_name = f"Claude Desktop ({short_sess_id})"
+                title = str(meta.get("title") or "").strip()
+                agent_name = f"Claude Desktop · {title}"[:48].rstrip() if title else default_name
+                meta_cwd = str(meta.get("cwd") or "").strip() or None
+                meta_cli_sid = str(meta.get("cliSessionId") or "").strip() or None
+                meta_model_raw = str(meta.get("model") or "").strip()
+                meta_model, meta_provider = (
+                    decode_ccr_model(meta_model_raw) if meta_model_raw else (None, None)
+                )
+
+                with self.lock:
+                    reset_epoch = self._watcher_reset_epoch
+                    known = key in self._watcher_offsets
+                    offset = self._watcher_offsets.get(key, 0)
+                    existing_agent = self.agents.get(agent_id)
+
+                if reset_epoch is not None and stat.st_mtime <= reset_epoch and offset >= stat.st_size and known:
+                    continue
+
+                if not known:
+                    if reset_epoch is not None and stat.st_mtime <= reset_epoch:
+                        with self.lock:
+                            self._watcher_offsets[key] = stat.st_size
+                        offsets_dirty = True
+                        continue
+                    if stat.st_mtime < stale_cutoff:
+                        with self.lock:
+                            self._watcher_offsets[key] = stat.st_size
+                        offsets_dirty = True
+                        continue
+                    offset = 0
+
+                if stat.st_size < offset:
+                    offset = 0
+
+                if stat.st_size == offset:
+                    if existing_agent is not None and title and existing_agent.get("name") == default_name:
+                        self.upsert_agent(agent_id, name=agent_name)
+                    continue
+
+                try:
+                    with audit_path.open("rb") as f:
+                        f.seek(offset)
+                        raw_chunk = f.read()
+                except OSError:
+                    continue
+
+                last_nl = raw_chunk.rfind(b"\n")
+                if last_nl == -1:
+                    continue
+                complete_bytes = raw_chunk[: last_nl + 1]
+                new_offset = offset + len(complete_bytes)
+
+                for raw_line in complete_bytes.splitlines():
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except (ValueError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+
+                    ev_type = str(event.get("type") or "").strip()
+                    ev_sub = str(event.get("subtype") or "").strip()
+                    ev_sid = str(event.get("session_id") or "").strip() or meta_cli_sid
+                    ev_msg = event.get("message") if isinstance(event.get("message"), dict) else {}
+
+                    if ev_type == "system" and ev_sub == "init":
+                        raw_m = str(event.get("model") or meta_model_raw or "").strip()
+                        m_name, p_label = decode_ccr_model(raw_m) if raw_m else (meta_model, meta_provider)
+                        self.upsert_agent(
+                            agent_id,
+                            name=agent_name,
+                            role="Claude Desktop",
+                            parent_id=None,
+                            model=m_name,
+                            provider=p_label,
+                            worktree_path=meta_cwd or self.project_dir,
+                            session_id=ev_sid,
+                            simulated=False,
+                        )
+                    elif ev_type == "system" and ev_sub == "status":
+                        if str(event.get("status") or "").strip() == "requesting":
+                            self.upsert_agent(
+                                agent_id,
+                                name=agent_name,
+                                role="Claude Desktop",
+                                parent_id=None,
+                                model=meta_model,
+                                provider=meta_provider,
+                                status="Running",
+                                last_tool="Thinking",
+                                worktree_path=meta_cwd or self.project_dir,
+                                session_id=ev_sid,
+                                simulated=False,
+                            )
+                    elif ev_type == "command_lifecycle":
+                        state_val = str(event.get("state") or "").strip().lower()
+                        if state_val in ("queued", "started"):
+                            self.upsert_agent(
+                                agent_id,
+                                name=agent_name,
+                                role="Claude Desktop",
+                                parent_id=None,
+                                model=meta_model,
+                                provider=meta_provider,
+                                status="Running",
+                                worktree_path=meta_cwd or self.project_dir,
+                                session_id=ev_sid,
+                                simulated=False,
+                            )
+                        elif state_val == "completed":
+                            self.upsert_agent(
+                                agent_id,
+                                name=agent_name,
+                                role="Claude Desktop",
+                                parent_id=None,
+                                model=meta_model,
+                                provider=meta_provider,
+                                status="Waiting",
+                                worktree_path=meta_cwd or self.project_dir,
+                                session_id=ev_sid,
+                                simulated=False,
+                            )
+                    elif ev_type == "user":
+                        if event.get("isReplay"):
+                            continue
+                        user_text = self._extract_user_message_text(ev_msg.get("content"))
+                        if not user_text:
+                            continue
+                        self.upsert_agent(
+                            agent_id,
+                            name=agent_name,
+                            role="Claude Desktop",
+                            parent_id=None,
+                            model=meta_model,
+                            provider=meta_provider,
+                            status="Running",
+                            last_tool="Prompt",
+                            worktree_path=meta_cwd or self.project_dir,
+                            session_id=ev_sid,
+                            simulated=False,
+                        )
+                        self.append_message(agent_id, "user", user_text[:1500])
+                        self.add_activity(
+                            "prompt",
+                            f"Prompt → {agent_name}: {user_text[:120]}",
+                            agent_id=agent_id,
+                            agent_name=agent_name,
+                        )
+                    elif ev_type == "assistant":
+                        raw_m = str(ev_msg.get("model") or meta_model_raw or "").strip()
+                        m_name, p_label = decode_ccr_model(raw_m) if raw_m else (meta_model, meta_provider)
+                        content = ev_msg.get("content")
+                        if isinstance(content, list):
+                            for block in content:
+                                if not isinstance(block, dict):
+                                    continue
+                                btype = str(block.get("type") or "").strip()
+                                if btype == "tool_use":
+                                    t_name = str(block.get("name") or "").strip()
+                                    summary = summarize_tool_input(t_name, block.get("input"))
+                                    self.upsert_agent(
+                                        agent_id,
+                                        name=agent_name,
+                                        role="Claude Desktop",
+                                        parent_id=None,
+                                        model=m_name,
+                                        provider=p_label,
+                                        status="Running",
+                                        last_tool=t_name or summary[:48],
+                                        worktree_path=meta_cwd or self.project_dir,
+                                        session_id=ev_sid,
+                                        simulated=False,
+                                    )
+                                    self.append_message(agent_id, "tool", f"▶ {summary}")
+                                    self.add_activity(
+                                        "tool",
+                                        f"Tool: {summary}",
+                                        agent_id=agent_id,
+                                        agent_name=agent_name,
+                                    )
+                                elif btype == "text":
+                                    txt = str(block.get("text") or "").strip()
+                                    if txt:
+                                        clipped = txt[:1500]
+                                        self.upsert_agent(
+                                            agent_id,
+                                            name=agent_name,
+                                            role="Claude Desktop",
+                                            parent_id=None,
+                                            model=m_name,
+                                            provider=p_label,
+                                            worktree_path=meta_cwd or self.project_dir,
+                                            session_id=ev_sid,
+                                            simulated=False,
+                                        )
+                                        self.append_message(agent_id, "agent", clipped)
+                                        with self.lock:
+                                            self._watcher_last_agent_text[agent_id] = clipped
+                        elif isinstance(content, str) and content.strip():
+                            clipped = content.strip()[:1500]
+                            self.upsert_agent(
+                                agent_id,
+                                name=agent_name,
+                                role="Claude Desktop",
+                                parent_id=None,
+                                model=m_name,
+                                provider=p_label,
+                                worktree_path=meta_cwd or self.project_dir,
+                                session_id=ev_sid,
+                                simulated=False,
+                            )
+                            self.append_message(agent_id, "agent", clipped)
+                            with self.lock:
+                                self._watcher_last_agent_text[agent_id] = clipped
+                    elif ev_type == "result":
+                        res_text = str(event.get("result") or "").strip()
+                        if res_text:
+                            clipped = res_text[:1500]
+                            with self.lock:
+                                prev_txt = self._watcher_last_agent_text.get(agent_id)
+                            if clipped != prev_txt:
+                                self.upsert_agent(
+                                    agent_id,
+                                    name=agent_name,
+                                    role="Claude Desktop",
+                                    parent_id=None,
+                                    model=meta_model,
+                                    provider=meta_provider,
+                                    worktree_path=meta_cwd or self.project_dir,
+                                    session_id=ev_sid,
+                                    simulated=False,
+                                )
+                                self.append_message(agent_id, "agent", clipped)
+                                with self.lock:
+                                    self._watcher_last_agent_text[agent_id] = clipped
+                        self.upsert_agent(
+                            agent_id,
+                            name=agent_name,
+                            role="Claude Desktop",
+                            parent_id=None,
+                            model=meta_model,
+                            provider=meta_provider,
+                            status="Waiting",
+                            worktree_path=meta_cwd or self.project_dir,
+                            session_id=ev_sid,
+                            simulated=False,
+                        )
+                        self.add_activity(
+                            "hook",
+                            f"Turn completed — {agent_name}",
+                            agent_id=agent_id,
+                            agent_name=agent_name,
+                        )
+
+                with self.lock:
+                    self._watcher_offsets[key] = new_offset
+                offsets_dirty = True
+
+        if offsets_dirty:
+            self._save_state()
+
+    def deploy_team(self, team_name: str, agents_spec: list[dict[str, Any]]) -> tuple[bool, dict[str, Any]]:
+        if not isinstance(agents_spec, list) or not agents_spec:
+            return False, {"ok": False, "error": "agents must be a non-empty list"}
+        clean_team = (team_name or "Custom Team").strip() or "Custom Team"
+        valid_specs = [s for s in agents_spec if isinstance(s, dict)]
+        if not valid_specs:
+            return False, {"ok": False, "error": "agents must contain valid agent objects"}
+
+        has_root = any(
+            str(s.get("id") or "").strip() == "pm"
+            or (
+                "parent_id" in s
+                and s.get("parent_id") in (None, "")
+            )
+            for s in valid_specs
+        )
+        if not has_root:
+            self.ensure_pm(broadcast=True)
+
+        created: list[dict[str, Any]] = []
+        for spec in valid_specs:
+            spec_id = str(spec.get("id") or "").strip()
+            if spec_id == "pm":
+                pm_agent = self.upsert_agent(
+                    "pm",
+                    name=str(spec.get("name") or "Project Manager").strip(),
+                    role=str(spec.get("role") or "Lead Orchestrator").strip(),
+                    parent_id=None,
+                    model=str(spec.get("model") or "claude-opus-4-5").strip(),
+                    provider=str(spec.get("provider") or "CLIProxyAPI #1").strip(),
+                    worktree=str(spec.get("worktree") or self._main_branch_name()).strip(),
+                    status="Waiting",
+                    broadcast=True,
+                )
+                created.append(pm_agent)
+            else:
+                agent = self.create_agent(spec)
+                created.append(agent)
+
+        self.add_activity(
+            "system",
+            f"Deployed team '{clean_team}' ({len(created)} agent(s))",
+            agent_id="pm" if "pm" in self.agents else "system",
+            agent_name="Project Manager" if "pm" in self.agents else "System",
+            broadcast=True,
+        )
+        self._save_state()
+        self.broadcast("state_snapshot", self.snapshot())
+        return True, {
+            "ok": True,
+            "team_name": clean_team,
+            "count": len(created),
+            "agents": created,
+        }
 
     def register_sse_client(self) -> queue.Queue[tuple[str, Any]]:
         q: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=256)
@@ -513,6 +3778,7 @@ class MissionControlState:
         agent_id: str = "pm",
         agent_name: str = "Project Manager",
         broadcast: bool = True,
+        persist: bool = True,
     ) -> dict[str, Any]:
         entry = {
             "id": f"act-{short_id(10)}",
@@ -526,6 +3792,8 @@ class MissionControlState:
             self.activities.insert(0, entry)
             if len(self.activities) > self.max_activities:
                 del self.activities[self.max_activities:]
+        if persist:
+            self._save_state()
         if broadcast:
             self.broadcast("activity", entry)
         return entry
@@ -554,6 +3822,7 @@ class MissionControlState:
             agent["updated_at"] = msg["ts"]
             agent_name = agent["name"]
             agent_copy = self._clone_agent(agent)
+        self._save_state()
         if broadcast:
             self.broadcast(
                 "chat_message",
@@ -567,13 +3836,29 @@ class MissionControlState:
         with self.lock:
             if "pm" not in self.agents:
                 now = utc_now_iso()
+                r_cfg = _load_routing_config()
+                pm_model = "claude-sonnet-5-6"
+                pm_provider = "CLIProxyAPI"
+                rp = r_cfg.get("primary") or ""
+                if "," in rp:
+                    p_slug, m_part = rp.split(",", 1)
+                    pm_model = m_part.split("/", 1)[-1]
+                    pm_provider = p_slug
                 self.agents["pm"] = {
                     "id": "pm",
                     "name": "Project Manager",
                     "role": "Lead Orchestrator",
                     "parent_id": None,
-                    "model": "claude-opus-4-5",
-                    "provider": "CLIProxyAPI #1",
+                    "model": pm_model,
+                    "provider": pm_provider,
+                    "route_primary": rp,
+                    "route_fallback_1": r_cfg.get("fallback1") or "",
+                    "route_fallback_2": r_cfg.get("fallback2") or "",
+                    "route_fallback_3": r_cfg.get("fallback3") or "",
+                    "route_primary_label": "",
+                    "route_fallback_1_label": "",
+                    "route_fallback_2_label": "",
+                    "route_fallback_3_label": "",
                     "status": "Waiting",
                     "worktree": self._main_branch_name(),
                     "worktree_path": self.project_dir,
@@ -591,8 +3876,10 @@ class MissionControlState:
                 }
                 created = True
             pm_copy = self._clone_agent(self.agents["pm"])
-        if created and broadcast:
-            self.broadcast("agent_update", pm_copy)
+        if created:
+            self._save_state()
+            if broadcast:
+                self.broadcast("agent_update", pm_copy)
         return pm_copy
 
     def _main_branch_name(self) -> str:
@@ -615,6 +3902,14 @@ class MissionControlState:
         worktree_path: str | None = None,
         last_tool: str | None = None,
         session_id: str | None = None,
+        route_primary: str | None = None,
+        route_fallback_1: str | None = None,
+        route_fallback_2: str | None = None,
+        route_fallback_3: str | None = None,
+        route_primary_label: str | None = None,
+        route_fallback_1_label: str | None = None,
+        route_fallback_2_label: str | None = None,
+        route_fallback_3_label: str | None = None,
         simulated: bool | None = None,
         broadcast: bool = True,
     ) -> dict[str, Any]:
@@ -635,6 +3930,14 @@ class MissionControlState:
                     "worktree_path": worktree_path or self.project_dir,
                     "last_tool": last_tool or "",
                     "session_id": session_id,
+                    "route_primary": route_primary or "",
+                    "route_fallback_1": route_fallback_1 or "",
+                    "route_fallback_2": route_fallback_2 or "",
+                    "route_fallback_3": route_fallback_3 or "",
+                    "route_primary_label": route_primary_label or "",
+                    "route_fallback_1_label": route_fallback_1_label or "",
+                    "route_fallback_2_label": route_fallback_2_label or "",
+                    "route_fallback_3_label": route_fallback_3_label or "",
                     "updated_at": now,
                     "messages": [],
                 }
@@ -660,21 +3963,121 @@ class MissionControlState:
                     existing["last_tool"] = last_tool
                 if session_id is not None:
                     existing["session_id"] = session_id
+                if route_primary is not None:
+                    existing["route_primary"] = route_primary
+                if route_fallback_1 is not None:
+                    existing["route_fallback_1"] = route_fallback_1
+                if route_fallback_2 is not None:
+                    existing["route_fallback_2"] = route_fallback_2
+                if route_fallback_3 is not None:
+                    existing["route_fallback_3"] = route_fallback_3
+                if route_primary_label is not None:
+                    existing["route_primary_label"] = route_primary_label
+                if route_fallback_1_label is not None:
+                    existing["route_fallback_1_label"] = route_fallback_1_label
+                if route_fallback_2_label is not None:
+                    existing["route_fallback_2_label"] = route_fallback_2_label
+                if route_fallback_3_label is not None:
+                    existing["route_fallback_3_label"] = route_fallback_3_label
                 existing["updated_at"] = now
             if simulated is True:
                 self.simulated_agents.add(agent_id)
             elif simulated is False:
                 self.simulated_agents.discard(agent_id)
             agent_copy = self._clone_agent(existing)
+        self._save_state()
         if broadcast:
             self.broadcast("agent_update", agent_copy)
         return agent_copy
 
+    def update_agent_config(self, agent_id: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        aid = str(agent_id or "").strip()
+        if not aid:
+            return False, {"ok": False, "error": "agent_id is required"}
+        if aid == "pm":
+            self.ensure_pm(broadcast=True)
+        with self.lock:
+            if aid not in self.agents:
+                return False, {"ok": False, "error": f"Unknown agent_id: {aid}"}
+
+        rp = str(payload.get("route_primary") or "").strip()
+        fb1 = str(payload.get("route_fallback_1") or "").strip()
+        fb2 = str(payload.get("route_fallback_2") or "").strip()
+        fb3 = str(payload.get("route_fallback_3") or "").strip()
+
+        by_route = build_models_catalog().get("by_route") or {}
+
+        def _resolve(route_str: str) -> tuple[str | None, str | None, str]:
+            if not route_str:
+                return None, None, ""
+            info = by_route.get(route_str)
+            if info:
+                return str(info.get("model") or ""), str(info.get("provider") or ""), str(info.get("label") or route_str)
+            if "," in route_str:
+                ps, mp = route_str.split(",", 1)
+                return mp.split("/", 1)[-1], ps, route_str
+            return route_str, None, route_str
+
+        m_name, p_label, rp_lbl = _resolve(rp)
+        _, _, fb1_lbl = _resolve(fb1)
+        _, _, fb2_lbl = _resolve(fb2)
+        _, _, fb3_lbl = _resolve(fb3)
+
+        updated = self.upsert_agent(
+            aid,
+            model=m_name if m_name else None,
+            provider=p_label if p_label else None,
+            route_primary=rp,
+            route_fallback_1=fb1,
+            route_fallback_2=fb2,
+            route_fallback_3=fb3,
+            route_primary_label=rp_lbl,
+            route_fallback_1_label=fb1_lbl,
+            route_fallback_2_label=fb2_lbl,
+            route_fallback_3_label=fb3_lbl,
+            broadcast=True,
+        )
+
+        sync_res = None
+        if payload.get("sync_as_global_default"):
+            cur_r = _load_routing_config()
+            if rp:
+                cur_r["primary"] = rp
+            cur_r["fallback1"] = fb1
+            cur_r["fallback2"] = fb2
+            cur_r["fallback3"] = fb3
+            _save_routing_config(cur_r)
+            sync_res = _sync_and_reload_ccr()
+
+        return True, {"ok": True, "agent": updated, "sync": sync_res}
+
     def create_agent(self, payload: dict[str, Any]) -> dict[str, Any]:
         name = str(payload.get("name") or "").strip() or "New Agent"
         role = str(payload.get("role") or "").strip() or "Worker"
+        route_primary = str(payload.get("route_primary") or "").strip()
+        route_fb1 = str(payload.get("route_fallback_1") or "").strip()
+        route_fb2 = str(payload.get("route_fallback_2") or "").strip()
+        route_fb3 = str(payload.get("route_fallback_3") or "").strip()
+
         model = str(payload.get("model") or "").strip() or "claude-sonnet-4-5"
         provider = str(payload.get("provider") or "").strip() or "CLIProxyAPI"
+        rp_lbl = fb1_lbl = fb2_lbl = fb3_lbl = ""
+        if any((route_primary, route_fb1, route_fb2, route_fb3)):
+            by_route = build_models_catalog().get("by_route") or {}
+            if route_primary and route_primary in by_route:
+                info = by_route[route_primary]
+                model = str(info.get("model") or model)
+                provider = str(info.get("provider") or provider)
+                rp_lbl = str(info.get("label") or route_primary)
+            elif route_primary and "," in route_primary:
+                ps, mp = route_primary.split(",", 1)
+                model = mp.split("/", 1)[-1]
+                provider = ps
+                rp_lbl = route_primary
+            fb1_lbl = str((by_route.get(route_fb1) or {}).get("label") or route_fb1) if route_fb1 else ""
+            fb2_lbl = str((by_route.get(route_fb2) or {}).get("label") or route_fb2) if route_fb2 else ""
+            fb3_lbl = str((by_route.get(route_fb3) or {}).get("label") or route_fb3) if route_fb3 else ""
+
         worktree = str(payload.get("worktree") or "").strip() or self._main_branch_name()
         worktree_path = str(payload.get("worktree_path") or "").strip() or self.project_dir
         status = str(payload.get("status") or "").strip() or "Waiting"
@@ -705,6 +4108,14 @@ class MissionControlState:
             status=status,
             worktree=worktree,
             worktree_path=worktree_path,
+            route_primary=route_primary,
+            route_fallback_1=route_fb1,
+            route_fallback_2=route_fb2,
+            route_fallback_3=route_fb3,
+            route_primary_label=rp_lbl,
+            route_fallback_1_label=fb1_lbl,
+            route_fallback_2_label=fb2_lbl,
+            route_fallback_3_label=fb3_lbl,
             simulated=bool(payload.get("simulated", False)),
             broadcast=True,
         )
@@ -933,6 +4344,29 @@ class MissionControlState:
         )
         agent_name = agent["name"]
 
+        if event_name == "SessionStart":
+            source = str(payload.get("source") or "").strip()
+            detail = f"Claude Code session started ({source})" if source else "Claude Code session started"
+            if cwd_str:
+                detail += f" in {cwd_str}"
+            self.upsert_agent(agent_id, status="Waiting")
+            self.append_message(agent_id, "system", detail[:500])
+            self.add_activity("hook", f"SessionStart — {agent_name}", agent_id=agent_id, agent_name=agent_name)
+            return {"ok": True, "event": event_name, "agent_id": agent_id}
+
+        if event_name == "UserPromptSubmit":
+            prompt_text = str(payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or "").strip()
+            self.upsert_agent(agent_id, status="Running", last_tool="Prompt")
+            if prompt_text:
+                clipped = prompt_text[:1500]
+                if not self._is_recent_duplicate_message(agent_id, "user", clipped):
+                    self.append_message(agent_id, "user", clipped)
+                activity_msg = f"Prompt → {agent_name}: {prompt_text[:120]}"
+            else:
+                activity_msg = f"Prompt → {agent_name}"
+            self.add_activity("prompt", activity_msg, agent_id=agent_id, agent_name=agent_name)
+            return {"ok": True, "event": event_name, "agent_id": agent_id}
+
         if event_name == "SubagentStart":
             desc = str(payload.get("description") or payload.get("prompt") or "").strip()
             self.upsert_agent(agent_id, status="Running")
@@ -944,8 +4378,10 @@ class MissionControlState:
         if event_name == "SubagentStop":
             self.upsert_agent(agent_id, status="Completed")
             summary = str(payload.get("last_assistant_message") or payload.get("summary") or "").strip()
-            if summary:
-                self.append_message(agent_id, "agent", summary[:1000])
+            if summary and not summary.lower().startswith("api error:"):
+                clipped = summary[:1000]
+                if not self._is_recent_duplicate_message(agent_id, "agent", clipped):
+                    self.append_message(agent_id, "agent", clipped)
             self.append_message(agent_id, "system", "Subagent completed.")
             self.add_activity("hook", f"SubagentStop — {agent_name}", agent_id=agent_id, agent_name=agent_name)
             return {"ok": True, "event": event_name, "agent_id": agent_id}
@@ -991,8 +4427,10 @@ class MissionControlState:
 
         if event_name == "Stop":
             final_msg = str(payload.get("last_assistant_message") or payload.get("message") or "").strip()
-            if final_msg:
-                self.append_message(agent_id, "agent", final_msg[:1500])
+            if final_msg and not final_msg.lower().startswith("api error:"):
+                clipped = final_msg[:1500]
+                if not self._is_recent_duplicate_message(agent_id, "agent", clipped):
+                    self.append_message(agent_id, "agent", clipped)
             self.upsert_agent(agent_id, status="Waiting")
             self.add_activity("hook", f"Stop — {agent_name} waiting for next prompt", agent_id=agent_id, agent_name=agent_name)
             return {"ok": True, "event": event_name, "agent_id": agent_id}
@@ -1009,6 +4447,7 @@ class MissionControlState:
         with self.lock:
             self.project_dir = path_str
             self.worktrees = worktrees
+        self._save_state()
         self.add_activity(
             "system",
             f"Project directory switched to {path_str} ({len(worktrees)} worktree(s))",
@@ -1035,6 +4474,78 @@ class MissionControlState:
             self.pool = pool
         self.broadcast("pool_status", pool)
         return pool
+
+    def record_claw3d_message(
+        self,
+        agent_id: str | None,
+        sender: str,
+        text: str,
+        status: str | None = None,
+        agent_name: str | None = None,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Mirror a live Claw3D 3D office message into Mission Control without triggering a reply.
+
+        Accepts sender in ("user", "agent", "tool", "system") and optional status in
+        ("Running", "Waiting", "Blocked", "Completed"). Auto-creates the target agent
+        (or defaults to "pm") so chat history, activity feed, and SSE subscribers stay synced.
+        """
+        clean_text = (text or "").strip()
+        if not clean_text:
+            return False, {"ok": False, "error": "text is required"}
+
+        clean_sender = (sender or "").strip().lower()
+        if clean_sender not in ("user", "agent", "tool", "system"):
+            return False, {
+                "ok": False,
+                "error": "sender must be one of 'user', 'agent', 'tool', 'system'",
+            }
+
+        valid_status: str | None = None
+        if status is not None and str(status).strip():
+            cand = str(status).strip().title()
+            if cand in ("Running", "Waiting", "Blocked", "Completed"):
+                valid_status = cand
+
+        raw_id = (agent_id or "").strip()
+        if not raw_id or raw_id == "pm":
+            self.ensure_pm(broadcast=True)
+            target_id = "pm"
+        else:
+            target_id = raw_id
+            with self.lock:
+                exists = target_id in self.agents
+            if not exists:
+                self.ensure_pm(broadcast=True)
+                self.upsert_agent(
+                    target_id,
+                    name=str(agent_name).strip() if agent_name else None,
+                    parent_id="pm",
+                    status=valid_status or "Waiting",
+                    broadcast=True,
+                )
+
+        if valid_status is not None:
+            self.upsert_agent(target_id, status=valid_status, broadcast=True)
+
+        msg = self.append_message(target_id, clean_sender, clean_text, broadcast=True)
+        if msg is None:
+            return False, {"ok": False, "error": f"Failed to append message for agent {target_id}"}
+
+        with self.lock:
+            resolved_name = self.agents.get(target_id, {}).get("name", target_id)
+
+        act_type = "tool" if clean_sender == "tool" else ("system" if clean_sender == "system" else "prompt")
+        if clean_sender == "user":
+            act_summary = f"[Claw3D] User → {resolved_name}: {clean_text[:120]}"
+        elif clean_sender == "agent":
+            act_summary = f"[Claw3D] {resolved_name}: {clean_text[:120]}"
+        elif clean_sender == "tool":
+            act_summary = f"[Claw3D] Tool ({resolved_name}): {clean_text[:120]}"
+        else:
+            act_summary = f"[Claw3D] {clean_text[:120]}"
+
+        self.add_activity(act_type, act_summary, agent_id=target_id, agent_name=resolved_name, broadcast=True)
+        return True, {"ok": True, "agent_id": target_id, "message": msg}
 
     def submit_prompt(self, agent_id: str | None, prompt: str, mode: str | None = None) -> tuple[bool, dict[str, Any]]:
         prompt_text = (prompt or "").strip()
@@ -1149,6 +4660,357 @@ class MissionControlState:
         self.upsert_agent(agent_id, status="Waiting", last_tool=tool_name)
         self.add_activity("prompt", f"{agent_name} replied to prompt.", agent_id=agent_id, agent_name=agent_name)
 
+    def _is_recent_duplicate_message(self, agent_id: str, sender: str, text: str) -> bool:
+        norm = (text or "").strip()
+        if not norm:
+            return True
+        prefix = norm[:180]
+        with self.lock:
+            agent = self.agents.get(agent_id)
+            if not agent:
+                return False
+            msgs = agent.get("messages") or []
+            checked = 0
+            for m in reversed(msgs):
+                if m.get("sender") != sender:
+                    continue
+                prev = str(m.get("text") or "").strip()
+                if prev == norm:
+                    return True
+                if len(prefix) >= 180 and len(prev) >= 180 and prev[:180] == prefix:
+                    return True
+                checked += 1
+                if checked >= 4:
+                    break
+        return False
+
+    def _stream_claude_once(
+        self,
+        agent_id: str,
+        agent_name: str,
+        cmd: list[str],
+        cwd: str,
+        env: dict[str, str],
+        timeout_seconds: float = 120.0,
+        suppress_error_bubble: bool = False,
+    ) -> tuple[int, str, bool, bool, str]:
+        """Run claude -p with stream-json output, streaming events live to chat + SSE.
+
+        Returns (exit_code, stderr_text, emitted_valid_reply, is_api_error, error_summary).
+        """
+        stderr_chunks: list[str] = []
+        streamed_texts: list[str] = []
+        plain_lines: list[str] = []
+        emitted_reply = False
+        is_api_error = False
+        error_summary = ""
+        saw_result = False
+        timed_out = threading.Event()
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            cwd=cwd,
+            env=env,
+            creationflags=NO_WINDOW,
+        )
+
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            try:
+                for chunk in proc.stderr:
+                    stderr_chunks.append(chunk)
+            except (OSError, ValueError):
+                pass
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            _terminate_proc(proc)
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+        timer = threading.Timer(timeout_seconds, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
+        exit_code = -1
+        try:
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    event: dict[str, Any] | None = None
+                    if line.startswith("{"):
+                        try:
+                            parsed = json.loads(line)
+                            if isinstance(parsed, dict):
+                                event = parsed
+                        except (ValueError, json.JSONDecodeError):
+                            event = None
+
+                    if event is None:
+                        if line.lower().startswith("api error:"):
+                            is_api_error = True
+                            error_summary = error_summary or line[:600]
+                        else:
+                            plain_lines.append(line)
+                            self.append_message(agent_id, "agent", line[:4000])
+                            emitted_reply = True
+                        continue
+
+                    sid = event.get("session_id")
+                    if isinstance(sid, str) and sid.strip():
+                        self.upsert_agent(agent_id, session_id=sid.strip())
+
+                    etype = str(event.get("type") or "").strip().lower()
+                    if etype == "assistant":
+                        ev_has_error = bool(event.get("error"))
+                        msg_obj = event.get("message")
+                        blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
+                        if isinstance(blocks, list):
+                            for block in blocks:
+                                if not isinstance(block, dict):
+                                    continue
+                                btype = str(block.get("type") or "").strip().lower()
+                                if btype == "tool_use":
+                                    tname = str(block.get("name") or "Tool").strip()
+                                    tinput = block.get("input")
+                                    summary = summarize_tool_input(tname, tinput)
+                                    self.upsert_agent(agent_id, status="Running", last_tool=tname)
+                                    self.append_message(agent_id, "tool", f"▶ {summary}")
+                                    self.add_activity(
+                                        "tool",
+                                        f"{agent_name} called {summary}",
+                                        agent_id=agent_id,
+                                        agent_name=agent_name,
+                                    )
+                                elif btype == "text":
+                                    text_val = str(block.get("text") or "").strip()
+                                    if not text_val:
+                                        continue
+                                    if ev_has_error or text_val.lower().startswith("api error:"):
+                                        is_api_error = True
+                                        error_summary = error_summary or text_val[:600]
+                                    else:
+                                        streamed_texts.append(text_val)
+                                        self.append_message(agent_id, "agent", text_val[:4000])
+                                        emitted_reply = True
+                    elif etype == "result":
+                        saw_result = True
+                        result_text = str(event.get("result") or "").strip()
+                        if bool(event.get("is_error")) or result_text.lower().startswith("api error:"):
+                            is_api_error = True
+                            error_summary = (result_text or error_summary)[:600]
+                            if not suppress_error_bubble and error_summary:
+                                self.append_message(agent_id, "system", f"Claude CLI error: {error_summary}")
+                        elif result_text:
+                            joined_streamed = "\n".join(streamed_texts).strip()
+                            if result_text != joined_streamed and result_text not in streamed_texts:
+                                self.append_message(agent_id, "agent", result_text[:4000])
+                                emitted_reply = True
+                        break
+
+            if saw_result:
+                try:
+                    exit_code = proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    _terminate_proc(proc)
+                    exit_code = 1 if is_api_error else 0
+                if is_api_error and exit_code == 0:
+                    exit_code = 1
+            else:
+                try:
+                    exit_code = proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    _terminate_proc(proc)
+                    exit_code = -1
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                _terminate_proc(proc)
+            stderr_thread.join(timeout=1.5)
+
+        if timed_out.is_set() and not saw_result:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout_seconds)
+
+        return exit_code, "".join(stderr_chunks).strip(), emitted_reply, is_api_error, error_summary
+
+    def list_agents_summary(self) -> dict[str, Any]:
+        with self.lock:
+            items = list(self.agents.values())
+            proj = self.project_dir
+        items.sort(key=lambda a: (0 if a.get("id") == "pm" else 1, str(a.get("id") or "").lower()))
+        agents_out: list[dict[str, Any]] = []
+        for a in items:
+            msgs = a.get("messages") or []
+            last_agent_msg = ""
+            for m in reversed(msgs):
+                if m.get("sender") == "agent":
+                    txt = str(m.get("text") or "").strip()
+                    if txt:
+                        last_agent_msg = txt[:400]
+                        break
+            agents_out.append({
+                "id": a.get("id", ""),
+                "name": a.get("name", ""),
+                "role": a.get("role", ""),
+                "parent_id": a.get("parent_id"),
+                "status": a.get("status", "Waiting"),
+                "model": a.get("model", ""),
+                "provider": a.get("provider", ""),
+                "route_primary": a.get("route_primary", ""),
+                "route_primary_label": a.get("route_primary_label", ""),
+                "route_fallback_1": a.get("route_fallback_1", ""),
+                "route_fallback_2": a.get("route_fallback_2", ""),
+                "route_fallback_3": a.get("route_fallback_3", ""),
+                "worktree": a.get("worktree", ""),
+                "last_tool": a.get("last_tool", ""),
+                "updated_at": a.get("updated_at", ""),
+                "message_count": len(msgs),
+                "last_agent_message": last_agent_msg,
+            })
+        return {
+            "ok": True,
+            "project_dir": proj,
+            "count": len(agents_out),
+            "agents": agents_out,
+        }
+
+    def get_agent_messages(self, agent_id: str, limit: int = 20) -> dict[str, Any] | None:
+        clean_id = (agent_id or "").strip()
+        lim = max(1, min(int(limit or 20), 100))
+        with self.lock:
+            a = self.agents.get(clean_id)
+            if not a:
+                return None
+            msgs = [dict(m) for m in (a.get("messages") or [])[-lim:]]
+            return {
+                "ok": True,
+                "agent_id": clean_id,
+                "name": a.get("name", ""),
+                "role": a.get("role", ""),
+                "status": a.get("status", "Waiting"),
+                "total_messages": len(a.get("messages") or []),
+                "messages": msgs,
+            }
+
+    def wait_for_agent_reply(
+        self,
+        agent_id: str,
+        after_msg_id: str = "",
+        timeout: float = 120.0,
+    ) -> dict[str, Any] | None:
+        clean_id = (agent_id or "").strip()
+        wait_s = max(1.0, min(float(timeout or 120.0), 180.0))
+        with self.lock:
+            if clean_id not in self.agents:
+                return None
+        start = time.monotonic()
+        deadline = start + wait_s
+        saw_running = False
+        timed_out = False
+        while True:
+            with self.lock:
+                a = self.agents.get(clean_id)
+                if not a:
+                    return None
+                status = str(a.get("status") or "Waiting")
+            if status == "Running":
+                saw_running = True
+            elapsed = time.monotonic() - start
+            if saw_running and status != "Running":
+                break
+            if not saw_running and status != "Running" and elapsed >= (0.6 if after_msg_id else 0.25):
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+            time.sleep(0.25)
+
+        with self.lock:
+            a = self.agents.get(clean_id)
+            if not a:
+                return None
+            msgs = list(a.get("messages") or [])
+            status = str(a.get("status") or "Waiting")
+        new_msgs: list[dict[str, Any]] = []
+        if after_msg_id:
+            found_idx = -1
+            for i, m in enumerate(msgs):
+                if m.get("id") == after_msg_id:
+                    found_idx = i
+                    break
+            if found_idx >= 0:
+                new_msgs = [dict(m) for m in msgs[found_idx + 1:]]
+            else:
+                new_msgs = [dict(m) for m in msgs[-10:]]
+        else:
+            new_msgs = [dict(m) for m in msgs[-10:]]
+        last_agent_msg = ""
+        for m in reversed(new_msgs):
+            if m.get("sender") == "agent":
+                txt = str(m.get("text") or "").strip()
+                if txt:
+                    last_agent_msg = txt
+                    break
+        return {
+            "ok": True,
+            "agent_id": clean_id,
+            "status": status,
+            "timed_out": timed_out,
+            "new_messages": new_msgs,
+            "last_agent_message": last_agent_msg,
+        }
+
+    def _build_mission_context_prompt(self, agent_id: str, agent_snapshot: dict[str, Any]) -> str:
+        summary = self.list_agents_summary()
+        proj = summary.get("project_dir") or self.project_dir
+        lines = [
+            "# Claude Mission Control GUI Context",
+            f"You are running LIVE inside Claude Mission Control GUI (http://127.0.0.1:{_MC_SERVER_PORT}).",
+            f"Active project directory: {proj}",
+            (
+                f"Your identity: id='{agent_id}', name='{agent_snapshot.get('name', '')}', "
+                f"role='{agent_snapshot.get('role', '')}', parent_id={agent_snapshot.get('parent_id')!r}, "
+                f"model='{agent_snapshot.get('model', '')}', provider='{agent_snapshot.get('provider', '')}', "
+                f"worktree='{agent_snapshot.get('worktree', '')}'."
+            ),
+            "",
+            "## Live GUI Agent Roster (all agents currently visible in Mission Control):",
+        ]
+        for a in summary.get("agents") or []:
+            mark = "  <-- YOU" if a.get("id") == agent_id else ""
+            route = a.get("route_primary") or a.get("model") or ""
+            line = (
+                f"- id='{a['id']}' | name='{a['name']}' | role='{a['role']}' | "
+                f"parent={a.get('parent_id')!r} | status={a.get('status')} | "
+                f"model='{route}' ({a.get('provider', '')}){mark}"
+            )
+            snippet = str(a.get("last_agent_message") or "").replace("\n", " ").strip()
+            if snippet and a.get("id") != agent_id:
+                line += f" | last_reply='{snippet[:120]}'"
+            lines.append(line)
+        lines.extend([
+            "",
+            "## Mission Control Coordination Tools (MCP server: `mission_control`):",
+            "Always use these MCP tools when the user asks about other GUI agents, asks to create a subagent harness/team in the GUI, change an agent's model/fallbacks, or delegate work to another GUI agent:",
+            "- `mcp__mission_control__list_agents` — refresh the live roster of all GUI agents.",
+            "- `mcp__mission_control__read_agent_messages` — read another GUI agent's chat history.",
+            "- `mcp__mission_control__spawn_agent` — create a new agent card directly in the Mission Control GUI (with optional model route, fallbacks, and initial_prompt).",
+            "- `mcp__mission_control__deploy_team` — deploy a full multi-agent harness/team in the Mission Control GUI.",
+            "- `mcp__mission_control__send_message_to_agent` — send a task to another GUI agent and optionally wait for its reply.",
+            "- `mcp__mission_control__configure_agent` — update an agent's model or Fallback #1/#2/#3 routes.",
+            "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Ingyenes / Fizetős).",
+        ])
+        return "\n".join(lines)
+
     def _run_live_claude_prompt(
         self,
         agent_id: str,
@@ -1162,62 +5024,173 @@ class MissionControlState:
         use_resume = isinstance(session_id, str) and bool(UUID_RE.match(session_id.strip()))
 
         env = os.environ.copy()
+        env["MISSION_CONTROL_AGENT_ID"] = agent_id
+        env["MISSION_CONTROL_URL"] = f"http://127.0.0.1:{_MC_SERVER_PORT}"
         ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
         via_ccr = check_tcp_port("127.0.0.1", ccr_port, timeout=0.35)
         if via_ccr:
             env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{ccr_port}"
+            env["ANTHROPIC_API_BASE_URL"] = f"http://127.0.0.1:{ccr_port}"
+            env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+            env["no_proxy"] = "127.0.0.1,localhost,::1"
+            env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
+            gw_key = _get_ccr_gateway_api_key()
+            if gw_key:
+                env["ANTHROPIC_API_KEY"] = gw_key
+                env["ANTHROPIC_AUTH_TOKEN"] = gw_key
 
-        cmd = [claude_bin, "-p", prompt_text, "--output-format", "text"]
-        if use_resume:
-            cmd.extend(["--resume", session_id.strip()])
+        mission_ctx = self._build_mission_context_prompt(agent_id, agent_snapshot)
+        mcp_cfg_path = _ensure_mission_mcp_config(agent_id)
+
+        base_cmd = [
+            claude_bin,
+            "-p",
+            prompt_text,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--append-system-prompt",
+            mission_ctx,
+            "--system-prompt-snapshot",
+            "off",
+            "--mcp-config",
+            str(mcp_cfg_path),
+            "--allowedTools",
+            "mcp__mission_control__*",
+        ]
 
         route_note = f"via CCR :{ccr_port}" if via_ccr else "direct CLI"
         self.upsert_agent(agent_id, status="Running", last_tool="Claude CLI")
-        self.append_message(agent_id, "tool", f"▶ Executing `claude -p ...` ({route_note})")
+        self.append_message(agent_id, "tool", f"▶ Executing `claude -p ...` ({route_note}, stream-json)")
         self.add_activity("tool", f"Live Claude CLI prompt started ({route_note})", agent_id=agent_id, agent_name=agent_name)
 
+        chain_raw = [
+            (str(agent_snapshot.get("route_primary") or "").strip(), str(agent_snapshot.get("route_primary_label") or "").strip()),
+            (str(agent_snapshot.get("route_fallback_1") or "").strip(), str(agent_snapshot.get("route_fallback_1_label") or "").strip()),
+            (str(agent_snapshot.get("route_fallback_2") or "").strip(), str(agent_snapshot.get("route_fallback_2_label") or "").strip()),
+            (str(agent_snapshot.get("route_fallback_3") or "").strip(), str(agent_snapshot.get("route_fallback_3_label") or "").strip()),
+        ]
+        chain = [(r, lbl or r) for r, lbl in chain_raw if r]
+        if not chain or not via_ccr:
+            chain = [("", "CCR Default")]
+
         try:
-            res = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=120.0,
-                cwd=cwd,
-                env=env,
-                creationflags=NO_WINDOW,
-            )
-            if res.returncode != 0 and use_resume and "session" in (res.stderr or "").lower():
-                fallback_cmd = [claude_bin, "-p", prompt_text, "--output-format", "text"]
-                res = subprocess.run(
-                    fallback_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=120.0,
-                    cwd=cwd,
-                    env=env,
-                    creationflags=NO_WINDOW,
-                )
-            output = (res.stdout or "").strip()
-            err = (res.stderr or "").strip()
-            if res.returncode == 0 and output:
-                self.append_message(agent_id, "agent", output[:4000])
-                self.add_activity("prompt", f"{agent_name} live reply received.", agent_id=agent_id, agent_name=agent_name)
-            elif output:
-                self.append_message(agent_id, "agent", output[:4000])
-                self.add_activity("system", f"Claude CLI exited {res.returncode}.", agent_id=agent_id, agent_name=agent_name)
+            exit_code = 1
+            err = ""
+            emitted_reply = False
+            is_api_error = False
+            error_summary = ""
+            succeeded = False
+            timed_out_final = False
+            error_bubble_emitted = False
+
+            for idx, (ccr_route, route_label) in enumerate(chain):
+                has_next = (idx + 1 < len(chain))
+                attempt_timeout = 90.0 if has_next else 180.0
+                if idx > 0:
+                    self.append_message(agent_id, "system", f"⚠ Átváltás Fallback #{idx} modellre: {route_label}")
+                    self.add_activity("system", f"Fallback #{idx} → {route_label}", agent_id=agent_id, agent_name=agent_name)
+                attempt_base = list(base_cmd)
+                if ccr_route and via_ccr:
+                    cli_model = ccr_route.replace(",", "/", 1) if "," in ccr_route else ccr_route
+                    attempt_base.extend(["--model", cli_model])
+                attempt_cmd = list(attempt_base)
+                if use_resume and idx == 0:
+                    attempt_cmd.extend(["--resume", session_id.strip()])
+
+                try:
+                    exit_code, err, emitted_reply, is_api_error, error_summary = self._stream_claude_once(
+                        agent_id,
+                        agent_name,
+                        attempt_cmd,
+                        cwd,
+                        env,
+                        timeout_seconds=attempt_timeout,
+                        suppress_error_bubble=has_next,
+                    )
+                    if not has_next and is_api_error and error_summary:
+                        error_bubble_emitted = True
+                    if exit_code != 0 and use_resume and idx == 0 and not emitted_reply and not is_api_error and "session" in err.lower():
+                        self.append_message(agent_id, "system", "Previous session expired; retrying fresh session...")
+                        exit_code, err, emitted_reply, is_api_error, error_summary = self._stream_claude_once(
+                            agent_id,
+                            agent_name,
+                            attempt_base,
+                            cwd,
+                            env,
+                            timeout_seconds=attempt_timeout,
+                            suppress_error_bubble=has_next,
+                        )
+                        if not has_next and is_api_error and error_summary:
+                            error_bubble_emitted = True
+                except subprocess.TimeoutExpired:
+                    is_api_error = False
+                    error_summary = ""
+                    if has_next:
+                        self.append_message(
+                            agent_id,
+                            "system",
+                            f"⚠ {route_label} időtúllépés ({int(attempt_timeout)}s) — tovább a következő fallbackre...",
+                        )
+                        self.add_activity(
+                            "system",
+                            f"{route_label} timed out ({int(attempt_timeout)}s); trying next fallback.",
+                            agent_id=agent_id,
+                            agent_name=agent_name,
+                        )
+                        continue
+                    self.append_message(agent_id, "system", f"Claude CLI prompt timed out after {int(attempt_timeout)}s.")
+                    self.add_activity("system", f"{agent_name} prompt timed out.", agent_id=agent_id, agent_name=agent_name)
+                    timed_out_final = True
+                    break
+
+                if exit_code == 0 and emitted_reply and not is_api_error:
+                    succeeded = True
+                    break
+
+                if has_next:
+                    if is_api_error and error_summary:
+                        reason = error_summary[:160]
+                        self.append_message(
+                            agent_id,
+                            "system",
+                            f"⚠ {route_label} hiba ({reason}) — váltás a következő fallbackre...",
+                        )
+                        self.add_activity(
+                            "system",
+                            f"{route_label} API error; trying next fallback.",
+                            agent_id=agent_id,
+                            agent_name=agent_name,
+                        )
+                    continue
+
+            if succeeded:
+                self.add_activity("prompt", f"{agent_name} live reply completed.", agent_id=agent_id, agent_name=agent_name)
+            elif timed_out_final:
+                pass
+            elif is_api_error:
+                if not error_bubble_emitted and error_summary:
+                    self.append_message(agent_id, "system", f"Claude CLI error: {error_summary}")
+                self.add_activity("system", f"Claude CLI API error on {agent_name}.", agent_id=agent_id, agent_name=agent_name)
+            elif exit_code == 0 and not emitted_reply:
+                self.append_message(agent_id, "system", "Claude CLI completed with no text output.")
+                self.add_activity("system", f"{agent_name} returned empty output.", agent_id=agent_id, agent_name=agent_name)
+            elif emitted_reply:
+                self.add_activity("system", f"Claude CLI exited {exit_code}.", agent_id=agent_id, agent_name=agent_name)
             else:
+                concise_err = (err.splitlines()[0] if err else "")[:600] or "no output"
                 self.append_message(
                     agent_id,
                     "system",
-                    f"Claude CLI returned exit code {res.returncode}: {err[:600] or 'no output'}",
+                    f"Claude CLI returned exit code {exit_code}: {concise_err}",
                 )
-                self.add_activity("system", f"Claude CLI error (exit {res.returncode}).", agent_id=agent_id, agent_name=agent_name)
-        except subprocess.TimeoutExpired:
-            self.append_message(agent_id, "system", "Claude CLI prompt timed out after 120s.")
-            self.add_activity("system", f"{agent_name} prompt timed out.", agent_id=agent_id, agent_name=agent_name)
+                self.add_activity("system", f"Claude CLI error (exit {exit_code}).", agent_id=agent_id, agent_name=agent_name)
         except OSError as exc:
             self.append_message(agent_id, "system", f"Failed to launch Claude CLI: {exc}")
             self.add_activity("system", f"Failed to launch Claude CLI: {exc}", agent_id=agent_id, agent_name=agent_name)
+        except Exception as exc:
+            self.append_message(agent_id, "system", f"Claude CLI streaming error: {exc}")
+            self.add_activity("system", f"Claude CLI streaming error: {exc}", agent_id=agent_id, agent_name=agent_name)
         finally:
             self.upsert_agent(agent_id, status="Waiting")
 
@@ -1575,6 +5548,7 @@ class MissionControlState:
 
 
 STATE = MissionControlState()
+atexit.register(STATE.stop_watchers)
 
 
 class MissionRequestHandler(BaseHTTPRequestHandler):
@@ -1729,7 +5703,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path.startswith("/api/"):
+        if parsed.path.startswith("/api/") or parsed.path in ("/health", "/state", "/registry"):
             self.send_response(HTTPStatus.NO_CONTENT)
             self._add_cors_headers()
             self.send_header("Content-Length", "0")
@@ -1782,9 +5756,129 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_bytes(b"", "image/x-icon", status=HTTPStatus.NO_CONTENT)
             return
 
+        # Claw3D direct HTTP runtime seam endpoints
+        if path == "/health":
+            snap = STATE.snapshot()
+            self._send_json({
+                "ok": True,
+                "status": "ok",
+                "service": "claude-mission-control",
+                "agents": len(snap["agents"]),
+            })
+            return
+
+        if path == "/state":
+            snap = STATE.snapshot()
+            agents_list = snap["agents"]
+            active_agents = [
+                a for a in agents_list
+                if str(a.get("status", "")).lower() in ("running", "blocked", "active", "working")
+            ]
+            active_map: dict[str, str] = {
+                str(a.get("id") or a.get("name") or f"agent-{idx}"): str(a.get("model") or "claude-sonnet-4-5")
+                for idx, a in enumerate(active_agents or agents_list)
+            }
+            root_agent = next((a for a in agents_list if not a.get("parent_id")), agents_list[0] if agents_list else None)
+            identity = (
+                {
+                    "name": root_agent.get("name") or root_agent.get("id") or "Project Manager",
+                    "role": root_agent.get("role") or "Orchestrator",
+                    "lane": root_agent.get("worktree") or "main",
+                    "model_id": root_agent.get("model") or "claude-opus-4-5",
+                }
+                if root_agent
+                else None
+            )
+            self._send_json({
+                "ok": True,
+                "status": "ok",
+                "profileName": "Claude Mission Control",
+                "runtime": {
+                    "name": "claude-mission-control",
+                    "version": "1.0.0",
+                    "vendor": "local",
+                    "status": "ok",
+                    "active_model": identity["model_id"] if identity else "claude-sonnet-4-5",
+                },
+                "identity": identity,
+                "active": active_map,
+                "project_dir": snap["project_dir"],
+                "agents": agents_list,
+                "activeAgents": active_agents,
+                "permissions": snap["permissions"],
+                "worktrees": snap["worktrees"],
+            })
+            return
+
+        if path == "/registry":
+            snap = STATE.snapshot()
+            registry_agents = [
+                {
+                    "id": a.get("id"),
+                    "name": a.get("name"),
+                    "role": a.get("role"),
+                    "model": a.get("model"),
+                    "provider": a.get("provider"),
+                    "status": a.get("status"),
+                    "worktree": a.get("worktree"),
+                }
+                for a in snap["agents"]
+            ]
+            models_map: dict[str, dict[str, Any]] = {}
+            for a in registry_agents:
+                m = str(a.get("model") or "").strip()
+                if m:
+                    entry = models_map.setdefault(m, {"provider": a.get("provider") or "local", "agents": []})
+                    entry["agents"].append(a.get("id"))
+            if not models_map:
+                models_map["claude-sonnet-4-5"] = {"provider": "CLIProxyAPI", "agents": []}
+            self._send_json({
+                "ok": True,
+                "agents": registry_agents,
+                "models": models_map,
+            })
+            return
+
         # API GET routes
         if path == "/api/state":
             self._send_json(STATE.snapshot())
+            return
+
+        if path == "/api/agents":
+            self._send_json(STATE.list_agents_summary())
+            return
+
+        if path.startswith("/api/agents/") and path.endswith("/messages"):
+            aid = path[len("/api/agents/"):-len("/messages")].strip("/")
+            raw_limit = (query.get("limit") or ["20"])[0]
+            try:
+                lim = int(raw_limit)
+            except ValueError:
+                lim = 20
+            res = STATE.get_agent_messages(aid, limit=lim)
+            if res is None:
+                self._send_json({"ok": False, "error": f"Unknown agent_id: {aid}"}, status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(res)
+            return
+
+        if path.startswith("/api/agents/") and path.endswith("/wait"):
+            aid = path[len("/api/agents/"):-len("/wait")].strip("/")
+            after_id = str((query.get("after_msg_id") or [""])[0] or "").strip()
+            raw_timeout = (query.get("timeout") or ["120"])[0]
+            try:
+                timeout_s = float(raw_timeout)
+            except ValueError:
+                timeout_s = 120.0
+            res = STATE.wait_for_agent_reply(aid, after_msg_id=after_id, timeout=timeout_s)
+            if res is None:
+                self._send_json({"ok": False, "error": f"Unknown agent_id: {aid}"}, status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(res)
+            return
+
+        if path == "/api/claw3d/status":
+            self._send_json(get_claw3d_status())
             return
 
         if path == "/api/events":
@@ -1797,6 +5891,28 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/pool":
             self._send_json(STATE.refresh_pool())
+            return
+
+        if path == "/api/settings/providers":
+            self._send_json(get_settings_providers_payload())
+            return
+
+        if path == "/api/settings/usage":
+            force = (query.get("refresh") or ["0"])[0].lower() in ("1", "true", "yes")
+            self._send_json(get_settings_usage_payload(force_refresh=force))
+            return
+
+        if path == "/api/settings/models-catalog":
+            self._send_json(build_models_catalog())
+            return
+
+        if path == "/api/settings/oauth/status":
+            self._send_json({
+                "ok": True,
+                "oauth_job": OAUTH_MANAGER.status(),
+                "accounts": _list_cliproxy_oauth_accounts(),
+                "live_cliproxy_models": _fetch_cliproxy_live_models(),
+            })
             return
 
         if path.startswith("/api/permission/wait/"):
@@ -1888,12 +6004,288 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "project_dir": info, "worktrees": worktrees})
             return
 
+        if path == "/api/prefs":
+            visual_mode = str(body.get("visual_mode") or "").strip().lower()
+            ok, payload = STATE.set_ui_prefs(visual_mode)
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/state/reset":
+            self._send_json(STATE.reset_state())
+            return
+
+        if path == "/api/team/deploy":
+            team_name = str(body.get("team_name") or "Custom Team").strip()
+            agents_spec = body.get("agents")
+            ok, payload = STATE.deploy_team(team_name, agents_spec if isinstance(agents_spec, list) else [])
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
+            return
+
         if path == "/api/demo/start":
             self._send_json(STATE.start_demo())
             return
 
         if path == "/api/demo/stop":
             self._send_json(STATE.stop_demo())
+            return
+
+        if path == "/api/claw3d/start":
+            ok, payload = start_claw3d_server(wait_seconds=4.0)
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/claw3d/message":
+            raw_agent_id = body.get("agent_id")
+            raw_sender = str(body.get("sender") or "")
+            raw_text = str(body.get("text") or "")
+            raw_status = body.get("status")
+            raw_agent_name = body.get("agent_name")
+            ok, payload = STATE.record_claw3d_message(
+                str(raw_agent_id) if raw_agent_id is not None else None,
+                raw_sender,
+                raw_text,
+                status=str(raw_status) if raw_status is not None else None,
+                agent_name=str(raw_agent_name) if raw_agent_name is not None else None,
+            )
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/settings/api-keys":
+            raw_updates = body.get("keys") if isinstance(body.get("keys"), dict) else {}
+            raw_clears = body.get("clear") if isinstance(body.get("clear"), list) else []
+            changed = _update_dotenv_file(raw_updates, raw_clears)
+            do_sync = body.get("sync", True)
+            sync_res = _sync_and_reload_ccr() if do_sync else {"ok": True, "skipped": True}
+            self._send_json({
+                **get_settings_providers_payload(),
+                "changed": changed,
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/settings/oauth/start":
+            provider = str(body.get("provider") or "").strip().lower()
+            mode = str(body.get("mode") or "browser").strip().lower()
+            account_name = str(body.get("account_name") or "").strip()
+            ok, payload = OAUTH_MANAGER.start(provider, mode, account_name=account_name)
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/settings/oauth/rename":
+            filename = str(body.get("filename") or "").strip()
+            new_name = str(body.get("name") or "").strip()[:80]
+            if (
+                not filename
+                or "/" in filename
+                or "\\" in filename
+                or ".." in filename
+                or not filename.lower().endswith(".json")
+            ):
+                self._send_json({"ok": False, "error": "Invalid account filename."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            _save_account_label(filename, new_name)
+            self._send_json(get_settings_providers_payload())
+            return
+
+        if path == "/api/settings/oauth/cancel":
+            job = OAUTH_MANAGER.cancel()
+            self._send_json({"ok": True, "oauth_job": job})
+            return
+
+        if path == "/api/settings/oauth/delete":
+            filename = str(body.get("filename") or "").strip()
+            ok, msg = _delete_cliproxy_oauth_account(filename)
+            if not ok:
+                self._send_json({"ok": False, "error": msg}, status=HTTPStatus.BAD_REQUEST)
+                return
+            sync_res = _sync_and_reload_ccr()
+            self._send_json({
+                **get_settings_providers_payload(),
+                "message": msg,
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/settings/api-providers/add":
+            provider_id = str(body.get("provider_id") or "").strip().lower()
+            api_key = str(body.get("api_key") or "").strip()
+            custom_label = str(body.get("label") or "").strip()[:64]
+            base_url = str(body.get("base_url") or "").strip()
+            raw_models = body.get("models")
+            entry_id = str(body.get("entry_id") or "").strip()
+
+            spec = _API_CATALOG_MAP.get(provider_id)
+            if not spec:
+                self._send_json({"ok": False, "error": f"Unknown API provider: {provider_id}"}, status=HTTPStatus.BAD_REQUEST)
+                return
+
+            if isinstance(raw_models, list):
+                models_list = [str(m).strip() for m in raw_models if str(m).strip()]
+            elif isinstance(raw_models, str):
+                models_list = [m.strip() for m in raw_models.split(",") if m.strip()]
+            else:
+                models_list = []
+
+            store = _load_custom_api_providers()
+            if spec.get("builtin"):
+                updates: dict[str, str] = {}
+                env_key = spec.get("env_key", "")
+                url_env_key = spec.get("url_env_key", "")
+                if api_key and env_key:
+                    updates[env_key] = api_key
+                if spec.get("needs_url") and base_url and url_env_key:
+                    updates[url_env_key] = base_url
+                if updates:
+                    _update_dotenv_file(updates, [])
+                bl = store.setdefault("builtin_labels", {})
+                if custom_label:
+                    bl[provider_id] = custom_label
+                elif "label" in body:
+                    bl.pop(provider_id, None)
+                _save_custom_api_providers(store)
+            else:
+                entries = list(store.get("entries") or [])
+                existing = next(
+                    (e for e in entries if isinstance(e, dict) and (
+                        (entry_id and e.get("id") == entry_id)
+                        or (not spec.get("is_custom") and e.get("provider_id") == provider_id)
+                    )),
+                    None,
+                )
+                if existing is None and not api_key:
+                    self._send_json({"ok": False, "error": "Add meg az API kulcsot!"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+
+                final_url = base_url or (existing.get("api_base_url", "") if existing else spec.get("base_url", ""))
+                if not final_url.startswith(("http://", "https://")):
+                    self._send_json({"ok": False, "error": "Érvényes http:// vagy https:// Endpoint URL szükséges."}, status=HTTPStatus.BAD_REQUEST)
+                    return
+
+                final_models = models_list or (existing.get("models") if existing else list(spec.get("models") or []))
+                if not final_models:
+                    self._send_json({"ok": False, "error": "Adj meg legalább egy modellnevet."}, status=HTTPStatus.BAD_REQUEST)
+                    return
+
+                if existing is not None:
+                    eid = str(existing["id"])
+                    env_key = str(existing["env_key"])
+                    existing["label"] = custom_label
+                    existing["api_base_url"] = final_url
+                    existing["models"] = final_models
+                else:
+                    if spec.get("is_custom"):
+                        slug_raw = slugify(custom_label or "custom").replace("-", "_")
+                        eid = f"custom-{short_id(6)}"
+                        env_key = f"CUSTOM_{slug_raw.upper()}_{eid[-4:].upper()}_API_KEY"
+                        ccr_name = f"custom_{slug_raw}_{eid[-4:]}"
+                    else:
+                        eid = f"preset:{provider_id}"
+                        env_key = spec["env_key"]
+                        ccr_name = provider_id
+                    entries.append({
+                        "id": eid,
+                        "provider_id": provider_id,
+                        "name": ccr_name,
+                        "label": custom_label,
+                        "env_key": env_key,
+                        "api_base_url": final_url,
+                        "models": final_models,
+                    })
+                if api_key:
+                    _update_dotenv_file({env_key: api_key}, [])
+                store["entries"] = entries
+                _save_custom_api_providers(store)
+
+            sync_res = _sync_and_reload_ccr()
+            self._send_json({
+                **get_settings_providers_payload(),
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/settings/api-providers/delete":
+            provider_id = str(body.get("provider_id") or "").strip().lower()
+            entry_id = str(body.get("entry_id") or "").strip()
+            spec = _API_CATALOG_MAP.get(provider_id)
+            store = _load_custom_api_providers()
+            clears: list[str] = []
+
+            if spec and spec.get("builtin"):
+                if spec.get("env_key"):
+                    clears.append(spec["env_key"])
+                if spec.get("url_env_key"):
+                    clears.append(spec["url_env_key"])
+                bl = store.setdefault("builtin_labels", {})
+                bl.pop(provider_id, None)
+            else:
+                entries = list(store.get("entries") or [])
+                kept = []
+                for e in entries:
+                    if isinstance(e, dict) and (
+                        (entry_id and e.get("id") == entry_id)
+                        or (not entry_id and provider_id and e.get("provider_id") == provider_id)
+                    ):
+                        ek = str(e.get("env_key") or "").strip()
+                        if ek:
+                            clears.append(ek)
+                    else:
+                        kept.append(e)
+                store["entries"] = kept
+
+            _save_custom_api_providers(store)
+            if clears:
+                _update_dotenv_file({}, clears)
+            sync_res = _sync_and_reload_ccr()
+            self._send_json({
+                **get_settings_providers_payload(),
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/settings/sync":
+            sync_res = _sync_and_reload_ccr()
+            self._send_json({
+                **get_settings_providers_payload(),
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/settings/claude-app-mode":
+            mode = str(body.get("mode") or "").strip().lower()
+            result = set_claude_app_mode(mode)
+            self._send_json(result, status=HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/settings/routing":
+            saved = _save_routing_config({
+                "primary": body.get("primary") or "",
+                "think": body.get("think") or "",
+                "background": body.get("background") or "",
+                "fallback1": body.get("fallback1") or "",
+                "fallback2": body.get("fallback2") or "",
+                "fallback3": body.get("fallback3") or "",
+            })
+            with STATE.lock:
+                has_pm = "pm" in STATE.agents
+            if has_pm and saved.get("primary"):
+                STATE.update_agent_config("pm", {
+                    "route_primary": saved["primary"],
+                    "route_fallback_1": saved["fallback1"],
+                    "route_fallback_2": saved["fallback2"],
+                    "route_fallback_3": saved["fallback3"],
+                    "sync_as_global_default": False,
+                })
+            sync_res = _sync_and_reload_ccr()
+            self._send_json({
+                **build_models_catalog(),
+                "sync": sync_res,
+            })
+            return
+
+        if path == "/api/agents/config":
+            aid = str(body.get("agent_id") or "").strip()
+            ok, payload = STATE.update_agent_config(aid, body)
+            self._send_json(payload, status=HTTPStatus.OK if ok else HTTPStatus.BAD_REQUEST)
             return
 
         self._send_json({"ok": False, "error": f"Not found: {path}"}, status=HTTPStatus.NOT_FOUND)
@@ -1904,11 +6296,21 @@ class MissionHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
 
+def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServer:
+    """Create and return a configured MissionHTTPServer instance."""
+    global _MC_SERVER_PORT
+    load_dotenv()
+    _MC_SERVER_PORT = int(port)
+    server = MissionHTTPServer((host, port), MissionRequestHandler)
+    STATE.start_watchers()
+    return server
+
+
 def main() -> None:
     load_dotenv()
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", os.environ.get("MISSION_CONTROL_PORT", "8787")) or "8787")
-    server = MissionHTTPServer((host, port), MissionRequestHandler)
+    server = create_server(host=host, port=port)
     print(f"Claude Mission Control running at http://{host}:{port}", flush=True)
     try:
         server.serve_forever()
@@ -1916,6 +6318,8 @@ def main() -> None:
         print("\nShutting down Claude Mission Control...", flush=True)
         STATE.stop_demo(silent=True)
     finally:
+        STATE.stop_watchers()
+        stop_claw3d_process()
         server.server_close()
 
 

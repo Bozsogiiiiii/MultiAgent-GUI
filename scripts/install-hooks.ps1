@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Safely merges Claude Mission Control hooks from configs\claude-hooks.json
-    into $env:USERPROFILE\.claude\settings.json.
+    into $env:USERPROFILE\.claude\settings.json using Python stdlib json
+    (case-sensitive, so duplicate-case env keys like NO_PROXY / no_proxy are preserved).
 
 .PARAMETER HooksConfigPath
     Path to the source hooks JSON file. Defaults to configs\claude-hooks.json.
@@ -33,138 +34,143 @@ if (-not $SettingsPath) {
     $SettingsPath = Join-Path $env:USERPROFILE ".claude\settings.json"
 }
 
-if (-not (Test-Path $HooksConfigPath)) {
-    Write-Warning "Hooks config not found: $HooksConfigPath"
-    Write-Host "Nothing to install. Create configs\claude-hooks.json and re-run." -ForegroundColor Yellow
-    exit 0
+$pyExe = (Get-Command python -ErrorAction SilentlyContinue).Source
+if (-not $pyExe) {
+    $pyExe = (Get-Command python3 -ErrorAction SilentlyContinue).Source
+}
+if (-not $pyExe) {
+    throw "Python 3 is required by install-hooks.ps1 (case-sensitive JSON merge)."
 }
 
-$sourceRaw = Get-Content -Path $HooksConfigPath -Raw -Encoding UTF8
-$sourceObj = $sourceRaw | ConvertFrom-Json
-if (-not $sourceObj.hooks) {
-    Write-Warning "No 'hooks' object found in $HooksConfigPath"
-    exit 0
+$pyScript = @'
+import datetime
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+def entry_key(entry) -> str:
+    return json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+def as_list(value) -> list:
+    if isinstance(value, list):
+        return list(value)
+    if value is None:
+        return []
+    return [value]
+
+def main() -> int:
+    hooks_cfg_path = Path(sys.argv[1])
+    settings_path = Path(sys.argv[2])
+    dry_run = sys.argv[3] == "1"
+    uninstall = sys.argv[4] == "1"
+
+    if not hooks_cfg_path.is_file():
+        print(f"WARNING: Hooks config not found: {hooks_cfg_path}")
+        print("Nothing to install. Create configs\\claude-hooks.json and re-run.")
+        return 0
+
+    source_raw = hooks_cfg_path.read_text(encoding="utf-8-sig")
+    source_obj = json.loads(source_raw)
+    source_hooks = source_obj.get("hooks") if isinstance(source_obj, dict) else None
+    if not isinstance(source_hooks, dict) or not source_hooks:
+        print(f"WARNING: No 'hooks' object found in {hooks_cfg_path}")
+        return 0
+
+    if not dry_run:
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if settings_path.is_file():
+        existing_raw = settings_path.read_text(encoding="utf-8-sig")
+        if existing_raw.strip():
+            settings = json.loads(existing_raw)
+            if not isinstance(settings, dict):
+                raise ValueError(f"Expected JSON object in {settings_path}")
+        else:
+            settings = {}
+    else:
+        settings = {}
+
+    raw_target_hooks = settings.get("hooks")
+    target_hooks: dict[str, list] = {}
+    if isinstance(raw_target_hooks, dict):
+        for k, v in raw_target_hooks.items():
+            target_hooks[k] = as_list(v)
+
+    changed = False
+    summary: list[str] = []
+
+    for event_name, raw_entries in source_hooks.items():
+        source_entries = as_list(raw_entries)
+        existing_entries = target_hooks.setdefault(event_name, [])
+
+        if uninstall:
+            source_keys = {entry_key(e) for e in source_entries}
+            before = len(existing_entries)
+            filtered = [e for e in existing_entries if entry_key(e) not in source_keys]
+            removed = before - len(filtered)
+            if removed > 0:
+                changed = True
+                summary.append(f"REMOVE {event_name} ({removed} entry/entries)")
+                if not filtered:
+                    target_hooks.pop(event_name, None)
+                else:
+                    target_hooks[event_name] = filtered
+        else:
+            existing_keys = {entry_key(e) for e in existing_entries}
+            added = 0
+            for entry in source_entries:
+                key = entry_key(entry)
+                if key not in existing_keys:
+                    existing_entries.append(entry)
+                    existing_keys.add(key)
+                    added += 1
+            if added > 0:
+                changed = True
+                summary.append(f"ADD    {event_name} ({added} entry/entries)")
+
+    if not changed:
+        print(f"No changes needed in {settings_path}.")
+        return 0
+
+    print(f"Planned changes to {settings_path}:")
+    for line in summary:
+        print(f"  - {line}")
+
+    if dry_run:
+        print("[DryRun] No files were modified.")
+        return 0
+
+    if settings_path.is_file():
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = Path(f"{settings_path}.bak.{ts}")
+        shutil.copy2(settings_path, backup_path)
+        print(f"Backup created: {backup_path}")
+
+    if target_hooks:
+        settings["hooks"] = target_hooks
+    elif "hooks" in settings:
+        settings.pop("hooks", None)
+
+    json_out = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    settings_path.write_text(json_out, encoding="utf-8", newline="\n")
+    print(f"Updated {settings_path} successfully.")
+    return 0
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+'@
+
+$dryFlag = if ($DryRun) { "1" } else { "0" }
+$uninstallFlag = if ($Uninstall) { "1" } else { "0" }
+
+$pyScript | & $pyExe - $HooksConfigPath $SettingsPath $dryFlag $uninstallFlag
+$exitCode = $LASTEXITCODE
+if ($exitCode -ne 0) {
+    exit $exitCode
 }
-
-# Ensure target directory exists
-$settingsDir = Split-Path -Parent $SettingsPath
-if (-not (Test-Path $settingsDir)) {
-    if (-not $DryRun) {
-        New-Item -ItemType Directory -Force -Path $settingsDir | Out-Null
-    }
-}
-
-# Load existing settings or initialize empty object
-if (Test-Path $SettingsPath) {
-    $existingRaw = Get-Content -Path $SettingsPath -Raw -Encoding UTF8
-    if ([string]::IsNullOrWhiteSpace($existingRaw)) {
-        $settings = [ordered]@{}
-    } else {
-        $parsed = $existingRaw | ConvertFrom-Json
-        $settings = [ordered]@{}
-        foreach ($prop in $parsed.PSObject.Properties) {
-            $settings[$prop.Name] = $prop.Value
-        }
-    }
-} else {
-    $settings = [ordered]@{}
-}
-
-# Normalize hooks hashtable
-$targetHooks = [ordered]@{}
-if ($settings.Contains("hooks") -and $null -ne $settings["hooks"]) {
-    foreach ($prop in $settings["hooks"].PSObject.Properties) {
-        $arr = @()
-        if ($prop.Value -is [System.Collections.IEnumerable] -and -not ($prop.Value -is [string])) {
-            foreach ($item in $prop.Value) { $arr += $item }
-        } elseif ($null -ne $prop.Value) {
-            $arr += $prop.Value
-        }
-        $targetHooks[$prop.Name] = $arr
-    }
-}
-
-function Get-EntryKey($entry) {
-    return ($entry | ConvertTo-Json -Depth 20 -Compress)
-}
-
-$changed = $false
-$summary = @()
-
-foreach ($hookProp in $sourceObj.hooks.PSObject.Properties) {
-    $eventName = $hookProp.Name
-    $sourceEntries = @()
-    if ($hookProp.Value -is [System.Collections.IEnumerable] -and -not ($hookProp.Value -is [string])) {
-        foreach ($item in $hookProp.Value) { $sourceEntries += $item }
-    } elseif ($null -ne $hookProp.Value) {
-        $sourceEntries += $hookProp.Value
-    }
-
-    if (-not $targetHooks.Contains($eventName)) {
-        $targetHooks[$eventName] = @()
-    }
-
-    if ($Uninstall) {
-        $sourceKeys = @($sourceEntries | ForEach-Object { Get-EntryKey $_ })
-        $before = $targetHooks[$eventName].Count
-        $filtered = @($targetHooks[$eventName] | Where-Object { $sourceKeys -notcontains (Get-EntryKey $_) })
-        $removed = $before - $filtered.Count
-        if ($removed -gt 0) {
-            $changed = $true
-            $summary += "REMOVE $eventName ($removed entry/entries)"
-            if ($filtered.Count -eq 0) {
-                $targetHooks.Remove($eventName)
-            } else {
-                $targetHooks[$eventName] = $filtered
-            }
-        }
-    } else {
-        $existingKeys = @($targetHooks[$eventName] | ForEach-Object { Get-EntryKey $_ })
-        $added = 0
-        foreach ($entry in $sourceEntries) {
-            $key = Get-EntryKey $entry
-            if ($existingKeys -notcontains $key) {
-                $targetHooks[$eventName] += $entry
-                $existingKeys += $key
-                $added++
-            }
-        }
-        if ($added -gt 0) {
-            $changed = $true
-            $summary += "ADD    $eventName ($added entry/entries)"
-        }
-    }
-}
-
-if (-not $changed) {
-    Write-Host "No changes needed in $SettingsPath." -ForegroundColor Green
-    exit 0
-}
-
-Write-Host "Planned changes to ${SettingsPath}:" -ForegroundColor Cyan
-foreach ($line in $summary) {
-    Write-Host "  - $line"
-}
-
-if ($DryRun) {
-    Write-Host "[DryRun] No files were modified." -ForegroundColor Yellow
-    exit 0
-}
-
-# Backup existing settings.json with timestamp
-if (Test-Path $SettingsPath) {
-    $ts = Get-Date -Format "yyyyMMdd_HHmmss"
-    $backupPath = "$SettingsPath.bak.$ts"
-    Copy-Item -Path $SettingsPath -Destination $backupPath -Force
-    Write-Host "Backup created: $backupPath" -ForegroundColor DarkGray
-}
-
-if ($targetHooks.Count -gt 0) {
-    $settings["hooks"] = $targetHooks
-} elseif ($settings.Contains("hooks")) {
-    $settings.Remove("hooks")
-}
-
-$jsonOut = $settings | ConvertTo-Json -Depth 20
-[System.IO.File]::WriteAllText($SettingsPath, $jsonOut + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
-Write-Host "Updated $SettingsPath successfully." -ForegroundColor Green

@@ -38,8 +38,14 @@ HOOK_PY = REPO_ROOT / "hooks" / "mission_hook.py"
 EXPECTED_POOL_KEYS = {
     "cliproxy",
     "ccr",
+    "opencode_go",
+    "nvidia",
+    "github_models",
+    "cerebras",
+    "mistral",
     "groq",
     "ai_studio",
+    "openrouter",
     "modal_vllm",
     "claude_cli",
 }
@@ -175,6 +181,13 @@ class TestStaticAndConfigs(unittest.TestCase):
             "static/office.html",
             "static/office.js",
             "scripts/install-hooks.ps1",
+            "scripts/sync-ccr-config.py",
+            # Phase 4 — Unified Mission Control + Native 3D/2D Offices
+            "static/office3d.js",
+            "static/office2d_embed.js",
+            "static/vendor/three/three.module.js",
+            "static/vendor/three/three.core.js",
+            "static/vendor/three/OrbitControls.js",
         ]
         for rel in required:
             p = REPO_ROOT / rel
@@ -185,12 +198,35 @@ class TestStaticAndConfigs(unittest.TestCase):
         self.assertEqual(ccr.get("HOST"), "127.0.0.1")
         self.assertEqual(ccr.get("PORT"), 3456)
         provider_names = {p["name"] for p in ccr.get("Providers", [])}
-        self.assertTrue({"cliproxy", "groq", "gemini", "modal_vllm", "openrouter"}.issubset(provider_names))
+        self.assertTrue(
+            {
+                "cliproxy",
+                "opencode_go",
+                "nvidia",
+                "github_models",
+                "cerebras",
+                "mistral",
+                "groq",
+                "gemini",
+                "modal_vllm",
+                "openrouter",
+            }.issubset(provider_names)
+        )
         self.assertIn("default", ccr.get("Router", {}))
+        self.assertEqual(ccr.get("Router", {}).get("background"), "cerebras,qwen-3.8-27b")
 
         hooks_cfg = json.loads((REPO_ROOT / "configs" / "claude-hooks.json").read_text(encoding="utf-8"))
         hooks = hooks_cfg.get("hooks", {})
-        for ev in ("SubagentStart", "SubagentStop", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop"):
+        for ev in (
+            "SessionStart",
+            "UserPromptSubmit",
+            "SubagentStart",
+            "SubagentStop",
+            "PreToolUse",
+            "PostToolUse",
+            "PermissionRequest",
+            "Stop",
+        ):
             self.assertIn(ev, hooks, f"Missing hook event in claude-hooks.json: {ev}")
 
     def test_yaml_config_valid(self) -> None:
@@ -214,7 +250,10 @@ class TestStaticAndConfigs(unittest.TestCase):
             self.assertEqual(report.get("errors"), [])
 
     def test_python_files_compile(self) -> None:
-        for rel in ("server.py", "hooks/mission_hook.py", "modal_vllm.py"):
+        files = ["server.py", "hooks/mission_hook.py", "modal_vllm.py", "scripts/sync-ccr-config.py"]
+        if (REPO_ROOT / "desktop_app.py").is_file():
+            files.append("desktop_app.py")
+        for rel in files:
             py_compile.compile(str(REPO_ROOT / rel), doraise=True)
 
     def test_powershell_scripts_parse(self) -> None:
@@ -242,9 +281,20 @@ class TestMissionControlIntegration(unittest.TestCase):
     proc: subprocess.Popen[str]
     port: int
     base_url: str
+    _state_backup: bytes | None = None
+    _state_existed: bool = False
 
     @classmethod
     def setUpClass(cls) -> None:
+        state_file = REPO_ROOT / "data" / "mission_state.json"
+        if state_file.is_file():
+            cls._state_existed = True
+            cls._state_backup = state_file.read_bytes()
+            state_file.unlink()
+        else:
+            cls._state_existed = False
+            cls._state_backup = None
+
         cls.port = _find_free_port()
         cls.base_url = f"http://127.0.0.1:{cls.port}"
         env = os.environ.copy()
@@ -292,6 +342,15 @@ class TestMissionControlIntegration(unittest.TestCase):
                         pipe.close()
                     except Exception:
                         pass
+        state_file = REPO_ROOT / "data" / "mission_state.json"
+        if cls._state_existed and cls._state_backup is not None:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            state_file.write_bytes(cls._state_backup)
+        elif state_file.is_file():
+            try:
+                state_file.unlink()
+            except OSError:
+                pass
 
     def _run_hook(
         self,
@@ -317,6 +376,11 @@ class TestMissionControlIntegration(unittest.TestCase):
             ("/", "text/html", "Claude Mission Control"),
             ("/static/styles.css", "text/css", "--"),
             ("/static/app.js", "javascript", "EventSource"),
+            ("/static/office3d.js", "javascript", "MissionOffice3D"),
+            ("/static/office2d_embed.js", "javascript", "MissionOffice2D"),
+            ("/static/vendor/three/three.module.js", "javascript", "three.core.js"),
+            ("/static/vendor/three/three.core.js", "javascript", "REVISION"),
+            ("/static/vendor/three/OrbitControls.js", "javascript", "./three.module.js"),
             ("/office", "text/html", "<canvas"),
             ("/static/office.js", "javascript", "EventSource"),
             ("/designer", "text/html", "Agent Architecture"),
@@ -345,8 +409,10 @@ class TestMissionControlIntegration(unittest.TestCase):
     def test_02_api_contracts(self) -> None:
         st, state = _http_json(f"{self.base_url}/api/state")
         self.assertEqual(st, 200)
-        for key in ("project_dir", "demo_running", "agents", "permissions", "activities", "worktrees", "pool"):
+        for key in ("project_dir", "ui_prefs", "demo_running", "agents", "permissions", "activities", "worktrees", "pool"):
             self.assertIn(key, state, f"Missing key in /api/state: {key}")
+        self.assertIsInstance(state["ui_prefs"], dict)
+        self.assertIn(state["ui_prefs"].get("visual_mode"), ("normal", "office3d", "office2d"))
         self.assertIsInstance(state["agents"], list)
         self.assertIsInstance(state["permissions"], list)
         self.assertIsInstance(state["activities"], list)
@@ -369,6 +435,43 @@ class TestMissionControlIntegration(unittest.TestCase):
         else:
             self.assertIsInstance(worktrees_resp, list)
 
+        # Claw3D status endpoint
+        st, claw_status = _http_json(f"{self.base_url}/api/claw3d/status")
+        self.assertEqual(st, 200)
+        for key in ("installed", "built", "running", "port", "url", "bridge_running", "bridge_port"):
+            self.assertIn(key, claw_status, f"Missing key in /api/claw3d/status: {key}")
+        self.assertIsInstance(claw_status["installed"], bool)
+        self.assertIsInstance(claw_status["built"], bool)
+        self.assertIsInstance(claw_status["running"], bool)
+        self.assertIsInstance(claw_status["port"], int)
+        self.assertIsInstance(claw_status["bridge_running"], bool)
+        self.assertIsInstance(claw_status["bridge_port"], int)
+        self.assertTrue(str(claw_status["url"]).startswith("http://127.0.0.1:"))
+
+        # Claw3D direct HTTP runtime seam endpoints
+        st, health = _http_json(f"{self.base_url}/health")
+        self.assertEqual(st, 200)
+        self.assertTrue(health.get("ok"))
+        self.assertEqual(health.get("status"), "ok")
+        self.assertEqual(health.get("service"), "claude-mission-control")
+        self.assertIsInstance(health.get("agents"), int)
+
+        st, rt_state = _http_json(f"{self.base_url}/state")
+        self.assertEqual(st, 200)
+        self.assertTrue(rt_state.get("ok"))
+        self.assertEqual(rt_state.get("status"), "ok")
+        for key in ("project_dir", "agents", "activeAgents", "active", "runtime", "permissions", "worktrees"):
+            self.assertIn(key, rt_state, f"Missing key in /state: {key}")
+        self.assertIsInstance(rt_state["agents"], list)
+        self.assertIsInstance(rt_state["activeAgents"], list)
+        self.assertIsInstance(rt_state["active"], dict)
+
+        st, registry = _http_json(f"{self.base_url}/registry")
+        self.assertEqual(st, 200)
+        self.assertTrue(registry.get("ok"))
+        self.assertIsInstance(registry.get("agents"), list)
+        self.assertIsInstance(registry.get("models"), dict)
+
     def test_03_sse_and_two_way_hooks_allow_and_deny(self) -> None:
         sse = SSEReader(f"{self.base_url}/api/events")
         sse.start()
@@ -377,6 +480,34 @@ class TestMissionControlIntegration(unittest.TestCase):
             snap = sse.wait_for("state_snapshot", timeout=5.0)
             self.assertIn("agents", snap)
             self.assertIn("pool", snap)
+
+            # 1b) SessionStart and UserPromptSubmit via real mission_hook.py subprocess
+            res = self._run_hook({
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "cwd": str(REPO_ROOT),
+            })
+            self.assertEqual(res.returncode, 0, res.stderr)
+            ev_sess = sse.wait_for("agent_update", lambda a: a.get("id") == "pm" and a.get("status") == "Waiting", timeout=5.0)
+            self.assertEqual(ev_sess["status"], "Waiting")
+
+            res = self._run_hook({
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": "Hello from Claude CLI session hook test",
+                "cwd": str(REPO_ROOT),
+            })
+            self.assertEqual(res.returncode, 0, res.stderr)
+            ev_prompt_agent = sse.wait_for(
+                "agent_update",
+                lambda a: a.get("id") == "pm" and a.get("status") == "Running" and a.get("last_tool") == "Prompt",
+                timeout=5.0,
+            )
+            self.assertEqual(ev_prompt_agent["last_tool"], "Prompt")
+            sse.wait_for(
+                "chat_message",
+                lambda m: m.get("agent_id") == "pm" and "Hello from Claude CLI session hook test" in str(m.get("message", {}).get("text", "")),
+                timeout=5.0,
+            )
 
             # 2) SubagentStart via real mission_hook.py subprocess
             agent_id = "hook-worker-1"
@@ -603,6 +734,314 @@ class TestMissionControlIntegration(unittest.TestCase):
 
         _st, final_state = _http_json(f"{self.base_url}/api/state")
         self.assertFalse(final_state["demo_running"])
+
+    def test_07_claw3d_message_sync(self) -> None:
+        sse = SSEReader(f"{self.base_url}/api/events")
+        sse.start()
+        try:
+            sse.wait_for("state_snapshot", timeout=5.0)
+
+            agent_id = "claw3d-sync-agent"
+            st, resp_user = _http_json(
+                f"{self.base_url}/api/claw3d/message",
+                method="POST",
+                json_body={
+                    "agent_id": agent_id,
+                    "sender": "user",
+                    "text": "Hello from Claw3D 3D Office",
+                    "status": "Running",
+                },
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(resp_user.get("ok"))
+            self.assertEqual(resp_user["message"]["sender"], "user")
+            self.assertEqual(resp_user["message"]["text"], "Hello from Claw3D 3D Office")
+
+            ev_user = sse.wait_for(
+                "chat_message",
+                lambda p: p.get("agent_id") == agent_id and p.get("message", {}).get("sender") == "user",
+                timeout=5.0,
+            )
+            self.assertEqual(ev_user["message"]["text"], "Hello from Claw3D 3D Office")
+
+            # Verify agent was auto-created with Running status
+            _st, st_after_user = _http_json(f"{self.base_url}/api/state")
+            ag = next((a for a in st_after_user["agents"] if a["id"] == agent_id), None)
+            self.assertIsNotNone(ag, "Claw3D message should auto-create agent if missing")
+            self.assertEqual(ag["status"], "Running")
+
+            # Mirror assistant reply with Waiting status (must NOT trigger duplicate simulated reply)
+            st, resp_agent = _http_json(
+                f"{self.base_url}/api/claw3d/message",
+                method="POST",
+                json_body={
+                    "agent_id": agent_id,
+                    "sender": "agent",
+                    "text": "Live reply mirrored from bridge",
+                    "status": "Waiting",
+                },
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(resp_agent.get("ok"))
+            sse.wait_for(
+                "chat_message",
+                lambda p: p.get("agent_id") == agent_id and p.get("message", {}).get("sender") == "agent",
+                timeout=5.0,
+            )
+
+            time.sleep(1.3)
+            _st, st_final = _http_json(f"{self.base_url}/api/state")
+            ag_final = next(a for a in st_final["agents"] if a["id"] == agent_id)
+            self.assertEqual(ag_final["status"], "Waiting")
+            self.assertEqual(len(ag_final["messages"]), 2, f"Expected exactly 2 mirrored messages, got {ag_final['messages']}")
+
+            # Invalid payloads return 400
+            st_bad_sender, _ = _http_json(
+                f"{self.base_url}/api/claw3d/message",
+                method="POST",
+                json_body={"agent_id": agent_id, "sender": "bogus", "text": "Nope"},
+            )
+            self.assertEqual(st_bad_sender, 400)
+            st_empty_text, _ = _http_json(
+                f"{self.base_url}/api/claw3d/message",
+                method="POST",
+                json_body={"agent_id": agent_id, "sender": "user", "text": "   "},
+            )
+            self.assertEqual(st_empty_text, 400)
+        finally:
+            sse.stop()
+
+    def test_08_team_deploy_and_broadcast(self) -> None:
+        # Reset first so we confirm pm root is auto-ensured on deploy
+        st_reset, reset_resp = _http_json(f"{self.base_url}/api/state/reset", method="POST", json_body={})
+        self.assertEqual(st_reset, 200)
+        self.assertTrue(reset_resp.get("ok"))
+
+        sse = SSEReader(f"{self.base_url}/api/events")
+        sse.start()
+        try:
+            sse.wait_for("state_snapshot", timeout=5.0)
+
+            team_payload = {
+                "team_name": "Verification Squad",
+                "agents": [
+                    {
+                        "name": "System Architect",
+                        "role": "Architecture & Specs",
+                        "model": "claude-opus-4-5",
+                        "provider": "CLIProxyAPI",
+                        "worktree": "feat/arch",
+                    },
+                    {
+                        "name": "Backend Engineer",
+                        "role": "API & Persistence",
+                        "model": "deepseek-v4.1-flash",
+                        "provider": "OpenCode Go",
+                        "worktree": "feat/backend",
+                    },
+                    {
+                        "name": "QA Automator",
+                        "role": "Test Verification",
+                        "model": "qwen-3.8-27b",
+                        "provider": "Cerebras",
+                        "worktree": "feat/qa",
+                    },
+                ],
+            }
+            st, resp = _http_json(
+                f"{self.base_url}/api/team/deploy",
+                method="POST",
+                json_body=team_payload,
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(resp.get("ok"))
+            self.assertEqual(resp.get("team_name"), "Verification Squad")
+            self.assertEqual(resp.get("count"), 3)
+            self.assertEqual(len(resp.get("agents", [])), 3)
+
+            snap = sse.wait_for(
+                "state_snapshot",
+                lambda s: any(a.get("name") == "QA Automator" for a in s.get("agents", [])),
+                timeout=5.0,
+            )
+            names = {a.get("name") for a in snap.get("agents", [])}
+            ids = {a.get("id") for a in snap.get("agents", [])}
+            self.assertIn("pm", ids, "Root 'pm' should be auto-created by /api/team/deploy")
+            self.assertTrue({"System Architect", "Backend Engineer", "QA Automator"}.issubset(names))
+
+            # Invalid empty payload returns 400
+            st_bad, bad_resp = _http_json(
+                f"{self.base_url}/api/team/deploy",
+                method="POST",
+                json_body={"team_name": "Empty", "agents": []},
+            )
+            self.assertEqual(st_bad, 400)
+            self.assertFalse(bad_resp.get("ok"))
+        finally:
+            sse.stop()
+
+
+class TestLocalPersistenceAndReset(unittest.TestCase):
+    """Verify atomic disk persistence (data/mission_state.json), ui_prefs, restart recovery, and reset."""
+
+    _state_file = REPO_ROOT / "data" / "mission_state.json"
+
+    def setUp(self) -> None:
+        self._procs: list[subprocess.Popen[str]] = []
+        if self._state_file.is_file():
+            self._existed = True
+            self._backup = self._state_file.read_bytes()
+            self._state_file.unlink()
+        else:
+            self._existed = False
+            self._backup = None
+
+    def tearDown(self) -> None:
+        for proc in self._procs:
+            self._stop_server(proc)
+        if self._existed and self._backup is not None:
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            self._state_file.write_bytes(self._backup)
+        elif self._state_file.is_file():
+            try:
+                self._state_file.unlink()
+            except OSError:
+                pass
+
+    def _start_server(self) -> tuple[subprocess.Popen[str], str]:
+        port = _find_free_port()
+        base_url = f"http://127.0.0.1:{port}"
+        env = os.environ.copy()
+        env["PORT"] = str(port)
+        env["HOST"] = "127.0.0.1"
+        proc = subprocess.Popen(
+            [sys.executable, str(SERVER_PY)],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._procs.append(proc)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"server.py exited early ({proc.returncode})")
+            try:
+                st, _ = _http_json(f"{base_url}/api/state", timeout=1.5)
+                if st == 200:
+                    return proc, base_url
+            except Exception:
+                time.sleep(0.15)
+        raise RuntimeError(f"Timed out waiting for persistence test server on {base_url}")
+
+    @staticmethod
+    def _stop_server(proc: subprocess.Popen[str]) -> None:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+
+    def test_persistence_across_restart_and_reset(self) -> None:
+        # 1) Start first server instance, create agent + messages + update ui_prefs
+        proc1, url1 = self._start_server()
+        sse = SSEReader(f"{url1}/api/events")
+        sse.start()
+        try:
+            sse.wait_for("state_snapshot", timeout=5.0)
+
+            st, prefs_resp = _http_json(
+                f"{url1}/api/prefs",
+                method="POST",
+                json_body={"visual_mode": "office3d"},
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(prefs_resp.get("ok"))
+            self.assertEqual(prefs_resp["ui_prefs"]["visual_mode"], "office3d")
+
+            prefs_ev = sse.wait_for("prefs_update", timeout=5.0)
+            self.assertEqual(prefs_ev.get("visual_mode"), "office3d")
+
+            # Invalid visual_mode must return 400
+            st_bad, _ = _http_json(
+                f"{url1}/api/prefs",
+                method="POST",
+                json_body={"visual_mode": "invalid-mode"},
+            )
+            self.assertEqual(st_bad, 400)
+
+            st_ag, created = _http_json(
+                f"{url1}/api/agents",
+                method="POST",
+                json_body={
+                    "name": "Persistent Worker",
+                    "role": "State Keeper",
+                    "model": "qwen-3.8-27b",
+                    "provider": "Cerebras",
+                    "status": "Running",
+                    "worktree": "feat/persist",
+                },
+            )
+            self.assertEqual(st_ag, 201)
+            ag_id = created["agent"]["id"]
+
+            st_msg, _ = _http_json(
+                f"{url1}/api/claw3d/message",
+                method="POST",
+                json_body={
+                    "agent_id": ag_id,
+                    "sender": "user",
+                    "text": "Remember this message after restart",
+                    "status": "Running",
+                },
+            )
+            self.assertEqual(st_msg, 200)
+        finally:
+            sse.stop()
+
+        # Verify state file was persisted atomically on disk
+        self.assertTrue(self._state_file.is_file(), "data/mission_state.json was not written")
+        disk_data = json.loads(self._state_file.read_text(encoding="utf-8"))
+        self.assertEqual(disk_data.get("ui_prefs", {}).get("visual_mode"), "office3d")
+        self.assertIn(ag_id, disk_data.get("agents", {}))
+
+        # 2) Stop server #1 and start server #2 to verify clean restore
+        self._stop_server(proc1)
+        proc2, url2 = self._start_server()
+
+        st2, restored = _http_json(f"{url2}/api/state")
+        self.assertEqual(st2, 200)
+        self.assertEqual(restored["ui_prefs"]["visual_mode"], "office3d")
+        restored_ag = next((a for a in restored["agents"] if a["id"] == ag_id), None)
+        self.assertIsNotNone(restored_ag, "Persisted agent was not restored after restart")
+        self.assertEqual(restored_ag["name"], "Persistent Worker")
+        # Stale Running status from previous process must be restored cleanly as Waiting
+        self.assertEqual(restored_ag["status"], "Waiting")
+        self.assertTrue(
+            any("Remember this message after restart" in m.get("text", "") for m in restored_ag["messages"]),
+            "Persisted chat messages were not restored",
+        )
+
+        # 3) Reset state via POST /api/state/reset and confirm clean clear on disk & after restart
+        st_rst, rst_resp = _http_json(f"{url2}/api/state/reset", method="POST", json_body={})
+        self.assertEqual(st_rst, 200)
+        self.assertTrue(rst_resp.get("ok"))
+
+        _st, after_reset = _http_json(f"{url2}/api/state")
+        self.assertEqual(after_reset["agents"], [])
+        self.assertEqual(after_reset["permissions"], [])
+        self.assertEqual(after_reset["activities"], [])
+        # ui_prefs preserved across state reset
+        self.assertEqual(after_reset["ui_prefs"]["visual_mode"], "office3d")
+
+        self._stop_server(proc2)
+        proc3, url3 = self._start_server()
+        _st, after_restart3 = _http_json(f"{url3}/api/state")
+        self.assertEqual(after_restart3["agents"], [])
+        self.assertEqual(after_restart3["ui_prefs"]["visual_mode"], "office3d")
+        self._stop_server(proc3)
 
 
 if __name__ == "__main__":

@@ -15,8 +15,14 @@
   const POOL_KEYS = [
     "cliproxy",
     "ccr",
+    "opencode_go",
+    "nvidia",
+    "github_models",
+    "cerebras",
+    "mistral",
     "groq",
     "ai_studio",
+    "openrouter",
     "modal_vllm",
     "claude_cli",
   ];
@@ -949,16 +955,16 @@
     const p4 = iso(gx + 0.1, gy + 0.95, 4);
     drawPoly([p1, p2, p3, p4], "#070b14", "#2a3858");
 
-    // 6 live Pool LED rows inside the glass door
+    // 12 live Pool LED rows inside the glass door
     for (let i = 0; i < POOL_KEYS.length; i++) {
       const key = POOL_KEYS[i];
       const info = state.pool?.[key];
       const st = info?.status || "unconfigured";
-      const z = 37 - i * 6;
+      const z = 40 - i * 3;
 
       // Blade divider line
-      const bl = iso(gx + 0.14, gy + 0.96, z - 2);
-      const br = iso(gx + 1.01, gy + 0.96, z - 2);
+      const bl = iso(gx + 0.14, gy + 0.96, z - 1);
+      const br = iso(gx + 1.01, gy + 0.96, z - 1);
       ctx.strokeStyle = "#1a2338";
       ctx.beginPath();
       ctx.moveTo(bl.x, bl.y);

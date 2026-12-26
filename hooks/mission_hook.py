@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import sys
 import urllib.error
@@ -27,8 +28,18 @@ DEFAULT_WAIT_TIMEOUT_SECONDS = 120
 def _read_stdin_json() -> dict[str, Any]:
     if sys.stdin is None or sys.stdin.isatty():
         return {}
+    raw = ""
     try:
-        raw = sys.stdin.read()
+        buf = getattr(sys.stdin, "buffer", None)
+        if buf is not None:
+            raw_bytes = buf.read()
+            try:
+                raw = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                fallback_enc = locale.getpreferredencoding(False) or "utf-8"
+                raw = raw_bytes.decode(fallback_enc, errors="replace")
+        else:
+            raw = sys.stdin.read()
     except OSError:
         return {}
     raw = raw.strip()
@@ -80,6 +91,9 @@ def main() -> int:
 
     base_url = (os.environ.get("MISSION_CONTROL_URL") or DEFAULT_URL).rstrip("/")
     payload = _read_stdin_json()
+    env_agent_id = (os.environ.get("MISSION_CONTROL_AGENT_ID") or "").strip()
+    if env_agent_id and not str(payload.get("agent_id") or "").strip():
+        payload["agent_id"] = env_agent_id
     if args.event:
         payload["hook_event_name"] = args.event
         payload.setdefault("event", args.event)
@@ -121,8 +135,14 @@ def main() -> int:
                             },
                         }
                     }
-                    sys.stdout.write(json.dumps(output, ensure_ascii=False) + "\n")
-                    sys.stdout.flush()
+                    line = json.dumps(output, ensure_ascii=False) + "\n"
+                    out_buf = getattr(sys.stdout, "buffer", None)
+                    if out_buf is not None:
+                        out_buf.write(line.encode("utf-8"))
+                        out_buf.flush()
+                    else:
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
 
     return 0
 

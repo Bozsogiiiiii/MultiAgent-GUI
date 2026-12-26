@@ -6,6 +6,7 @@
 
 # Local binaries & runtime artifacts
 bin/
+data/
 logs/
 *.log
 
@@ -20,3 +21,9 @@ venv/
 # Node / vendor build artifacts & nested repos
 vendor/
 node_modules/
+
+# PyInstaller & desktop executable build outputs
+build/
+dist/
+*.spec
+ClaudeMissionControl.exe

@@ -1,16 +1,82 @@
-/* Claude Mission Control — Vanilla ES6+ Real-Time UI */
+/* Claude Mission Control — Unified Real-Time UI (Normal | Office 3D | Office 2D) */
 (() => {
   'use strict';
 
-  const POOL_ORDER = ['cliproxy', 'ccr', 'groq', 'ai_studio', 'modal_vllm', 'claude_cli'];
+  const POOL_ORDER = [
+    'cliproxy',
+    'ccr',
+    'opencode_go',
+    'nvidia',
+    'github_models',
+    'cerebras',
+    'mistral',
+    'groq',
+    'ai_studio',
+    'openrouter',
+    'modal_vllm',
+    'claude_cli',
+  ];
+
   const POOL_DEFAULT_LABELS = {
     cliproxy: 'CLIProxyAPI',
     ccr: 'CCR Router',
+    opencode_go: 'OpenCode Go',
+    nvidia: 'NVIDIA NIM',
+    github_models: 'GitHub Models',
+    cerebras: 'Cerebras',
+    mistral: 'Mistral AI',
     groq: 'Groq Free',
     ai_studio: 'AI Studio',
+    openrouter: 'OpenRouter',
     modal_vllm: 'Modal vLLM',
     claude_cli: 'Claude CLI',
   };
+
+  const VISUAL_MODES = ['normal', 'office3d', 'office2d'];
+  const VISUAL_MODE_STORAGE_KEY = 'mc:visual_mode';
+  const VISUAL_MODE_HINTS = {
+    normal: 'Click any card to inspect live chat · Send prompts inline · Alt+1/2/3 switch mode',
+    office3d: 'Click any 3D character to chat · Drag to orbit · Scroll to zoom',
+    office2d: 'Click any pixel desk to chat · 12-LED live Provider Pool rack · Alt+1/2/3 switch mode',
+  };
+  const DEFAULT_CLAW3D_PORT = 3000;
+
+  const TEAM_PRESETS = [
+    {
+      id: 'fullstack-squad',
+      name: 'Full-Stack Squad',
+      description: 'Balanced engineering team covering architecture, backend, frontend, and QA.',
+      agents: [
+        { name: 'Architect', role: 'System Design & Contracts', model: 'claude-opus-4-5', provider: 'CLIProxyAPI #1', worktree: 'feat/arch' },
+        { name: 'Backend Engineer', role: 'API, DB & Services', model: 'deepseek-v4.1-flash', provider: 'OpenCode Go', worktree: 'feat/backend' },
+        { name: 'Frontend Engineer', role: 'UI, UX & Accessibility', model: 'openai/gpt-4.1', provider: 'GitHub Models', worktree: 'feat/frontend' },
+        { name: 'QA & Test', role: 'Verification & Regression', model: 'qwen-3.8-27b', provider: 'Cerebras', worktree: 'feat/qa' },
+      ],
+    },
+    {
+      id: 'five-minds',
+      name: 'Five Minds Protocol',
+      description: 'Multi-perspective deliberation squad modeled after Agent Designer expert roles.',
+      agents: [
+        { name: 'Analyst', role: 'Evidence & Systems Thinking', model: 'deepseek-v4-pro', provider: 'OpenCode Go', worktree: 'minds/analyst' },
+        { name: "Devil's Advocate", role: 'Risk & Edge-Case Critique', model: 'moonshotai/kimi-k3.1-pro', provider: 'NVIDIA NIM', worktree: 'minds/devil' },
+        { name: 'Innovator', role: 'Novel Architecture & Ideas', model: 'openai/gpt-5', provider: 'GitHub Models', worktree: 'minds/innovator' },
+        { name: 'Pragmatist', role: 'Scope, Cost & Delivery', model: 'qwen-3.8-27b', provider: 'Cerebras', worktree: 'minds/pragmatist' },
+        { name: 'User Advocate', role: 'UX Clarity & Flow', model: 'gemini-3.5-flash-lite', provider: 'AI Studio', worktree: 'minds/user' },
+      ],
+    },
+    {
+      id: 'cascade-cost',
+      name: 'Cascade Cost Team',
+      description: 'High-efficiency routing pairing a flagship orchestrator with fast low-cost workers.',
+      agents: [
+        { name: 'Lead Orchestrator', role: 'Planning & Delegation', model: 'claude-opus-4-5', provider: 'CLIProxyAPI #1', worktree: 'main' },
+        { name: 'Core Coder', role: 'High-Throughput Coding', model: 'deepseek-v4.1-flash', provider: 'OpenCode Go', worktree: 'feat/core' },
+        { name: 'Fast Researcher', role: 'Repo Search & Summaries', model: 'qwen-3.8-27b', provider: 'Cerebras', worktree: 'feat/research' },
+        { name: 'Free Reviewer', role: 'Diff & Lint Verification', model: 'codestral-latest', provider: 'Mistral AI', worktree: 'feat/review' },
+      ],
+    },
+  ];
 
   const AVATAR_CLASSES = [
     'avatar-cyan',
@@ -23,6 +89,29 @@
 
   const MAX_ACTIVITIES = 250;
 
+  function isValidVisualMode(mode) {
+    return VISUAL_MODES.includes(mode);
+  }
+
+  function readStoredVisualMode() {
+    try {
+      const saved = window.localStorage.getItem(VISUAL_MODE_STORAGE_KEY);
+      if (isValidVisualMode(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'normal';
+  }
+
+  function writeStoredVisualMode(mode) {
+    if (!isValidVisualMode(mode)) return;
+    try {
+      window.localStorage.setItem(VISUAL_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   const state = {
     projectDir: '',
     demoRunning: false,
@@ -33,6 +122,7 @@
     pool: {},
     selectedAgentId: null,
     activeTab: 'mission',
+    visualMode: readStoredVisualMode(),
     sseConnected: false,
     eventSource: null,
     reconnectTimer: null,
@@ -41,6 +131,17 @@
     resolvingPerms: new Set(),
     sendingAgents: new Set(),
     connectorRaf: null,
+    office2dMounted: false,
+    deployingTeam: false,
+    claw3dPort: DEFAULT_CLAW3D_PORT,
+    claw3dUrl: `http://127.0.0.1:${DEFAULT_CLAW3D_PORT}/office?embed=mc`,
+    claw3dOrigin: `http://127.0.0.1:${DEFAULT_CLAW3D_PORT}`,
+    claw3dStatus: null,
+    claw3dLoaded: false,
+    claw3dStarting: false,
+    claw3dChecking: false,
+    claw3dAutoStartTried: false,
+    claw3dPollTimer: null,
   };
 
   // DOM Cache
@@ -51,7 +152,6 @@
     tabViews: {
       mission: document.getElementById('view-mission'),
       designer: document.getElementById('view-designer'),
-      office: document.getElementById('view-office'),
     },
     tabMissionAlert: document.getElementById('tab-mission-alert'),
     projectForm: document.getElementById('project-form'),
@@ -65,16 +165,38 @@
     btnEmptyDemo: document.getElementById('btn-empty-demo'),
     btnNewAgent: document.getElementById('btn-new-agent'),
     btnEmptyNew: document.getElementById('btn-empty-new'),
+    btnClearSession: document.getElementById('btn-clear-session'),
     poolPills: document.getElementById('pool-pills'),
     btnRefreshPool: document.getElementById('btn-refresh-pool'),
     permissionStrip: document.getElementById('permission-strip'),
     permCountBadge: document.getElementById('perm-count-badge'),
     permissionCards: document.getElementById('permission-cards'),
+    modeBtns: Array.from(document.querySelectorAll('.visual-mode-btn')),
+    stageModeHint: document.getElementById('stage-mode-hint'),
     treeViewport: document.getElementById('tree-viewport'),
     treeCanvas: document.getElementById('tree-canvas'),
     treeConnectors: document.getElementById('tree-connectors'),
     treeLevels: document.getElementById('tree-levels'),
     emptyTree: document.getElementById('empty-tree'),
+    office3dViewport: document.getElementById('office3d-viewport'),
+    iframeClaw3d: document.getElementById('iframe-claw3d'),
+    claw3dOverlay: document.getElementById('claw3d-overlay'),
+    claw3dOverlayIcon: document.getElementById('claw3d-overlay-icon'),
+    claw3dOverlayTitle: document.getElementById('claw3d-overlay-title'),
+    claw3dOverlayMsg: document.getElementById('claw3d-overlay-msg'),
+    claw3dOverlayDetail: document.getElementById('claw3d-overlay-detail'),
+    btnClaw3dStart: document.getElementById('btn-claw3d-start'),
+    btnClaw3dSwitch2d: document.getElementById('btn-claw3d-switch-2d'),
+    claw3dStageTools: document.getElementById('claw3d-stage-tools'),
+    claw3dStatusPill: document.getElementById('claw3d-status-pill'),
+    claw3dStatusLabel: document.getElementById('claw3d-status-label'),
+    btnClaw3dReload: document.getElementById('btn-claw3d-reload'),
+    office2dViewport: document.getElementById('office2d-viewport'),
+    officeQuickPromptBar: document.getElementById('office-quick-prompt-bar'),
+    quickPromptForm: document.getElementById('quick-prompt-form'),
+    quickPromptAgent: document.getElementById('quick-prompt-agent'),
+    quickPromptInput: document.getElementById('quick-prompt-input'),
+    quickPromptSend: document.getElementById('quick-prompt-send'),
     chatAvatar: document.getElementById('chat-avatar'),
     chatAgentName: document.getElementById('chat-agent-name'),
     chatAgentStatus: document.getElementById('chat-agent-status'),
@@ -92,10 +214,11 @@
     worktreeList: document.getElementById('worktree-list'),
     btnRefreshWorktrees: document.getElementById('btn-refresh-worktrees'),
     iframeDesigner: document.getElementById('iframe-designer'),
-    iframeOffice: document.getElementById('iframe-office'),
     btnDesignerSpawn: document.getElementById('btn-designer-spawn'),
     btnDesignerReload: document.getElementById('btn-designer-reload'),
-    btnOfficeReload: document.getElementById('btn-office-reload'),
+    teamPresetDropdown: document.getElementById('team-preset-dropdown'),
+    btnDeployTeamToggle: document.getElementById('btn-deploy-team-toggle'),
+    teamPresetMenu: document.getElementById('team-preset-menu'),
     agentModal: document.getElementById('agent-modal'),
     agentForm: document.getElementById('agent-form'),
     agentParentSelect: document.getElementById('agent-parent'),
@@ -103,29 +226,113 @@
     btnCloseModal: document.getElementById('btn-close-modal'),
     btnCancelModal: document.getElementById('btn-cancel-modal'),
     btnSubmitAgent: document.getElementById('btn-submit-agent'),
+    btnOpenSettings: document.getElementById('btn-open-settings'),
+    btnPoolSettings: document.getElementById('btn-pool-settings'),
+    settingsModal: document.getElementById('settings-modal'),
+    btnCloseSettings: document.getElementById('btn-close-settings'),
+    btnCloseSettingsFooter: document.getElementById('btn-close-settings-footer'),
+    settingsTabs: Array.from(document.querySelectorAll('.settings-tab')),
+    settingsAccountsCount: document.getElementById('settings-accounts-count'),
+    settingsApisCount: document.getElementById('settings-apis-count'),
+    settingsPaneOAuth: document.getElementById('settings-pane-oauth'),
+    settingsPaneApiKeys: document.getElementById('settings-pane-apikeys'),
+    btnOpenAddAccount: document.getElementById('btn-open-add-account'),
+    accountsList: document.getElementById('accounts-list'),
+    oauthJobBanner: document.getElementById('oauth-job-banner'),
+    oauthJobTitle: document.getElementById('oauth-job-title'),
+    oauthJobStatusPill: document.getElementById('oauth-job-status-pill'),
+    btnOAuthCancel: document.getElementById('btn-oauth-cancel'),
+    oauthDeviceBox: document.getElementById('oauth-device-box'),
+    oauthDeviceCode: document.getElementById('oauth-device-code'),
+    btnCopyDeviceCode: document.getElementById('btn-copy-device-code'),
+    oauthUrlRow: document.getElementById('oauth-url-row'),
+    oauthAuthLink: document.getElementById('oauth-auth-link'),
+    btnCopyAuthUrl: document.getElementById('btn-copy-auth-url'),
+    oauthJobMsg: document.getElementById('oauth-job-msg'),
+    settingsLiveModelsCount: document.getElementById('settings-live-models-count'),
+    settingsLiveModels: document.getElementById('settings-live-models'),
+    btnOpenAddApi: document.getElementById('btn-open-add-api'),
+    apiEntriesList: document.getElementById('api-entries-list'),
+    btnRefreshUsage: document.getElementById('btn-refresh-usage'),
+    btnSettingsSync: document.getElementById('btn-settings-sync'),
+    settingsPaneRouting: document.getElementById('settings-pane-routing'),
+    claudeAppModeBadge: document.getElementById('claude-app-mode-badge'),
+    claudeAppModeHint: document.getElementById('claude-app-mode-hint'),
+    btnClaudeModeNative: document.getElementById('btn-claude-mode-native'),
+    btnClaudeModeCcr: document.getElementById('btn-claude-mode-ccr'),
+    settingsRoutingForm: document.getElementById('settings-routing-form'),
+    routeGlobalPrimary: document.getElementById('route-global-primary'),
+    routeGlobalThink: document.getElementById('route-global-think'),
+    routeGlobalFb1: document.getElementById('route-global-fb1'),
+    routeGlobalFb2: document.getElementById('route-global-fb2'),
+    routeGlobalFb3: document.getElementById('route-global-fb3'),
+    routeGlobalBg: document.getElementById('route-global-bg'),
+    btnSaveRouting: document.getElementById('btn-save-routing'),
+    settingsAgentsRoutingList: document.getElementById('settings-agents-routing-list'),
+    agentRoutePrimary: document.getElementById('agent-route-primary'),
+    agentRouteFb1: document.getElementById('agent-route-fb1'),
+    agentRouteFb2: document.getElementById('agent-route-fb2'),
+    agentRouteFb3: document.getElementById('agent-route-fb3'),
+    agentModelModal: document.getElementById('agent-model-modal'),
+    agentModelModalSub: document.getElementById('agent-model-modal-sub'),
+    btnCloseAgentModel: document.getElementById('btn-close-agent-model'),
+    btnCancelAgentModel: document.getElementById('btn-cancel-agent-model'),
+    agentModelForm: document.getElementById('agent-model-form'),
+    agentCfgPrimary: document.getElementById('agent-cfg-primary'),
+    agentCfgFb1: document.getElementById('agent-cfg-fb1'),
+    agentCfgFb2: document.getElementById('agent-cfg-fb2'),
+    agentCfgFb3: document.getElementById('agent-cfg-fb3'),
+    agentCfgSyncGlobalWrap: document.getElementById('agent-cfg-sync-global-wrap'),
+    agentCfgSyncGlobal: document.getElementById('agent-cfg-sync-global'),
+    btnSubmitAgentModel: document.getElementById('btn-submit-agent-model'),
+    addAccountModal: document.getElementById('add-account-modal'),
+    btnCloseAddAccount: document.getElementById('btn-close-add-account'),
+    btnCancelAddAccount: document.getElementById('btn-cancel-add-account'),
+    addAccountForm: document.getElementById('add-account-form'),
+    addAccountProviderGrid: document.getElementById('add-account-provider-grid'),
+    newAccountName: document.getElementById('new-account-name'),
+    newAccountMode: document.getElementById('new-account-mode'),
+    btnSubmitAddAccount: document.getElementById('btn-submit-add-account'),
+    addApiModal: document.getElementById('add-api-modal'),
+    addApiTitle: document.getElementById('add-api-title'),
+    btnCloseAddApi: document.getElementById('btn-close-add-api'),
+    btnCancelAddApi: document.getElementById('btn-cancel-add-api'),
+    addApiForm: document.getElementById('add-api-form'),
+    newApiProvider: document.getElementById('new-api-provider'),
+    newApiLabel: document.getElementById('new-api-label'),
+    newApiKey: document.getElementById('new-api-key'),
+    btnToggleNewApiKey: document.getElementById('btn-toggle-new-api-key'),
+    newApiExtraFields: document.getElementById('new-api-extra-fields'),
+    newApiUrl: document.getElementById('new-api-url'),
+    newApiModelsWrap: document.getElementById('new-api-models-wrap'),
+    newApiModels: document.getElementById('new-api-models'),
+    btnSubmitAddApi: document.getElementById('btn-submit-add-api'),
     toastContainer: document.getElementById('toast-container'),
+  };
+
+  const settingsState = {
+    open: false,
+    activeTab: 'oauth',
+    data: null,
+    pollTimer: null,
+    saving: false,
+    syncing: false,
+    selectedOAuthProvider: 'claude',
+    editingApiEntryId: '',
+    lastJobKey: '',
+    usage: null,
+    usageLoading: false,
+    catalog: null,
+    editingAgentId: '',
   };
 
   /* -------------------- Utilities -------------------- */
 
-  function escapeHtml(value) {
-    if (value === null || value === undefined) return '';
-    return String(value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
   function formatTime(ts) {
     if (!ts) return '';
-    let date;
-    if (typeof ts === 'number') {
-      date = new Date(ts < 1e12 ? ts * 1000 : ts);
-    } else {
-      date = new Date(ts);
-    }
+    const date = typeof ts === 'number'
+      ? new Date(ts < 1e12 ? ts * 1000 : ts)
+      : new Date(ts);
     if (Number.isNaN(date.getTime())) return String(ts).slice(0, 8);
     return date.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
@@ -158,7 +365,9 @@
     const low = s.toLowerCase();
     if (low === 'running' || low === 'active' || low === 'working') return 'Running';
     if (low === 'blocked' || low === 'permission') return 'Blocked';
-    if (low === 'completed' || low === 'done' || low === 'stopped' || low === 'idle') return low === 'idle' ? 'Waiting' : 'Completed';
+    if (low === 'completed' || low === 'done' || low === 'stopped' || low === 'idle') {
+      return low === 'idle' ? 'Waiting' : 'Completed';
+    }
     return 'Waiting';
   }
 
@@ -228,6 +437,439 @@
     // Static trusted icon path definitions only
     svg.innerHTML = pathMarkup;
     return svg;
+  }
+
+  /* -------------------- Claw3D & Office 2D Renderer Bridges -------------------- */
+
+  function getOfficeSnapshot() {
+    return {
+      agents: Array.from(state.agents.values()),
+      permissions: Array.from(state.permissions.values()),
+      pool: state.pool || {},
+      selectedAgentId: state.selectedAgentId,
+      projectDir: state.projectDir,
+    };
+  }
+
+  function applyClaw3dStatusMeta(status) {
+    if (!status || typeof status !== 'object') return;
+    state.claw3dStatus = status;
+    const port = Number(status.port) || DEFAULT_CLAW3D_PORT;
+    const base = (typeof status.url === 'string' && status.url.trim())
+      ? status.url.trim().replace(/\/+$/, '')
+      : `http://127.0.0.1:${port}`;
+    state.claw3dPort = port;
+    state.claw3dOrigin = base;
+    state.claw3dUrl = `${base}/office?embed=mc`;
+  }
+
+  function updateClaw3dToolbar(mode, labelText) {
+    if (!els.claw3dStageTools || !els.claw3dStatusPill || !els.claw3dStatusLabel) return;
+    const inOffice3d = state.visualMode === 'office3d';
+    els.claw3dStageTools.classList.toggle('hidden', !inOffice3d);
+    els.claw3dStatusPill.classList.remove('online', 'starting', 'offline');
+    const pillMode = mode === 'online' || mode === 'starting' ? mode : 'offline';
+    els.claw3dStatusPill.classList.add(pillMode);
+    if (labelText) {
+      els.claw3dStatusLabel.textContent = labelText;
+    } else if (pillMode === 'online') {
+      els.claw3dStatusLabel.textContent = `Claw3D :${state.claw3dPort}`;
+    } else if (pillMode === 'starting') {
+      els.claw3dStatusLabel.textContent = `Starting :${state.claw3dPort}...`;
+    } else {
+      els.claw3dStatusLabel.textContent = `Claw3D offline`;
+    }
+  }
+
+  function showClaw3dOverlay({ mode = 'offline', title, message, detail = '', showStart = true, startLabel = 'Start Claw3D 3D Office', startDisabled = false, showSwitch2d = true }) {
+    if (!els.claw3dOverlay) return;
+    els.claw3dOverlay.classList.remove('hidden', 'starting', 'error', 'offline');
+    els.claw3dOverlay.classList.add(mode);
+    if (els.claw3dOverlayTitle && title) els.claw3dOverlayTitle.textContent = title;
+    if (els.claw3dOverlayMsg && message) els.claw3dOverlayMsg.textContent = message;
+    if (els.claw3dOverlayDetail) {
+      if (detail) {
+        els.claw3dOverlayDetail.textContent = detail;
+        els.claw3dOverlayDetail.classList.remove('hidden');
+      } else {
+        els.claw3dOverlayDetail.textContent = '';
+        els.claw3dOverlayDetail.classList.add('hidden');
+      }
+    }
+    if (els.btnClaw3dStart) {
+      els.btnClaw3dStart.classList.toggle('hidden', !showStart);
+      els.btnClaw3dStart.disabled = Boolean(startDisabled);
+      const labelSpan = els.btnClaw3dStart.querySelector('span');
+      if (labelSpan) labelSpan.textContent = startLabel;
+    }
+    if (els.btnClaw3dSwitch2d) {
+      els.btnClaw3dSwitch2d.classList.toggle('hidden', !showSwitch2d);
+    }
+    if (els.iframeClaw3d && mode !== 'online') {
+      if (!state.claw3dLoaded) {
+        els.iframeClaw3d.classList.add('hidden');
+      }
+    }
+  }
+
+  function hideClaw3dOverlay() {
+    if (els.claw3dOverlay) {
+      els.claw3dOverlay.classList.add('hidden');
+      els.claw3dOverlay.classList.remove('starting', 'error');
+    }
+  }
+
+  function stopClaw3dPolling() {
+    if (state.claw3dPollTimer !== null) {
+      window.clearTimeout(state.claw3dPollTimer);
+      state.claw3dPollTimer = null;
+    }
+  }
+
+  function postFocusAgentToClaw3d(agentId) {
+    if (!agentId || !state.claw3dLoaded || !els.iframeClaw3d || !els.iframeClaw3d.contentWindow) return;
+    try {
+      els.iframeClaw3d.contentWindow.postMessage(
+        { type: 'mc:focus_agent', agentId: String(agentId) },
+        state.claw3dOrigin || '*'
+      );
+    } catch (err) {
+      console.warn('Claw3D postMessage focus failed:', err);
+    }
+  }
+
+  function loadClaw3dIframe(forceReload = false) {
+    if (!els.iframeClaw3d) return;
+    const baseUrl = state.claw3dUrl || `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`;
+    const targetUrl = forceReload
+      ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}t=${Date.now()}`
+      : baseUrl;
+
+    if (forceReload || !state.claw3dLoaded || !els.iframeClaw3d.getAttribute('src')) {
+      els.iframeClaw3d.setAttribute('src', targetUrl);
+      state.claw3dLoaded = true;
+    }
+
+    els.iframeClaw3d.classList.remove('hidden');
+    hideClaw3dOverlay();
+    updateClaw3dToolbar('online', `Claw3D :${state.claw3dPort}`);
+
+    if (!forceReload && state.selectedAgentId) {
+      postFocusAgentToClaw3d(state.selectedAgentId);
+    }
+  }
+
+  function pollClaw3dUntilReady(attemptsLeft = 45) {
+    stopClaw3dPolling();
+    if (attemptsLeft <= 0) {
+      state.claw3dStarting = false;
+      updateClaw3dToolbar('offline');
+      showClaw3dOverlay({
+        mode: 'error',
+        title: 'Claw3D startup timed out',
+        message: `Claw3D did not come online on port ${state.claw3dPort} in time. You can retry or switch to Office 2D.`,
+        detail: `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`,
+        showStart: true,
+        startLabel: 'Retry Start Claw3D',
+        startDisabled: false,
+      });
+      return;
+    }
+
+    state.claw3dPollTimer = window.setTimeout(async () => {
+      state.claw3dPollTimer = null;
+      try {
+        const status = await apiFetch('/api/claw3d/status');
+        applyClaw3dStatusMeta(status);
+        if (status && status.running) {
+          state.claw3dStarting = false;
+          updateClaw3dToolbar('online');
+          loadClaw3dIframe(false);
+          return;
+        }
+        const bridgeNote = status && status.bridge_running
+          ? `WS bridge online (:${status.bridge_port || 18789}) · waiting for :${state.claw3dPort}...`
+          : `Starting gateway bridge & Next.js 3D server on :${state.claw3dPort}...`;
+        showClaw3dOverlay({
+          mode: 'starting',
+          title: 'Starting Claw3D 3D Office...',
+          message: 'Booting the live Three.js office viewport and Mission Control bridge.',
+          detail: bridgeNote,
+          showStart: true,
+          startLabel: 'Starting...',
+          startDisabled: true,
+        });
+      } catch {
+        // Keep polling through brief startup latency
+      }
+      pollClaw3dUntilReady(attemptsLeft - 1);
+    }, 1000);
+  }
+
+  async function startClaw3d(manual = false) {
+    if (state.claw3dStarting) return;
+    stopClaw3dPolling();
+    state.claw3dStarting = true;
+    state.claw3dAutoStartTried = true;
+    updateClaw3dToolbar('starting');
+    showClaw3dOverlay({
+      mode: 'starting',
+      title: 'Starting Claw3D 3D Office...',
+      message: 'Launching the Claw3D server and Mission Control WebSocket bridge in the background.',
+      detail: `Target: ${state.claw3dUrl}`,
+      showStart: true,
+      startLabel: 'Starting...',
+      startDisabled: true,
+    });
+
+    try {
+      const res = await apiFetch('/api/claw3d/start', { method: 'POST' });
+      const status = (res && res.status) || null;
+      if (status) applyClaw3dStatusMeta(status);
+      if (status && status.running) {
+        state.claw3dStarting = false;
+        updateClaw3dToolbar('online');
+        loadClaw3dIframe(false);
+        if (manual) showToast(`Claw3D 3D Office online on :${state.claw3dPort}`, 'success', 2400);
+        return;
+      }
+      pollClaw3dUntilReady(45);
+    } catch (err) {
+      state.claw3dStarting = false;
+      updateClaw3dToolbar('offline');
+      showClaw3dOverlay({
+        mode: 'error',
+        title: 'Could not start Claw3D',
+        message: 'Failed to launch the local Claw3D 3D Office process. Switch to Office 2D or retry.',
+        detail: err.message || 'Unknown error',
+        showStart: true,
+        startLabel: 'Start Claw3D 3D Office',
+        startDisabled: false,
+      });
+      if (manual) showToast(`Claw3D start failed: ${err.message}`, 'error');
+    }
+  }
+
+  async function checkClaw3dAndActivate(options = {}) {
+    const autoStart = options.autoStart !== false;
+    if (state.claw3dStarting || state.claw3dChecking) return;
+
+    // If iframe already loaded, keep it visible immediately while verifying server silently
+    if (!state.claw3dLoaded) {
+      updateClaw3dToolbar('starting', `Checking :${state.claw3dPort}...`);
+      showClaw3dOverlay({
+        mode: 'starting',
+        title: 'Connecting to Claw3D 3D Office...',
+        message: `Checking local Claw3D server status on http://127.0.0.1:${state.claw3dPort}.`,
+        detail: '',
+        showStart: false,
+        showSwitch2d: true,
+      });
+    }
+
+    state.claw3dChecking = true;
+    try {
+      const status = await apiFetch('/api/claw3d/status');
+      applyClaw3dStatusMeta(status);
+
+      if (status && status.running) {
+        stopClaw3dPolling();
+        state.claw3dStarting = false;
+        updateClaw3dToolbar('online');
+        loadClaw3dIframe(false);
+        return;
+      }
+
+      if (state.claw3dLoaded) {
+        // Server went offline after being loaded; hide stale frame & show recovery overlay
+        state.claw3dLoaded = false;
+        if (els.iframeClaw3d) {
+          els.iframeClaw3d.classList.add('hidden');
+          els.iframeClaw3d.removeAttribute('src');
+        }
+      }
+
+      if (!status || !status.installed) {
+        updateClaw3dToolbar('offline', 'Claw3D missing');
+        showClaw3dOverlay({
+          mode: 'offline',
+          title: 'Claw3D not installed',
+          message: 'The vendor/claw3d directory was not found. Use Office 2D Pixel Office for now.',
+          detail: 'Expected vendor/claw3d/server/index.js',
+          showStart: false,
+          showSwitch2d: true,
+        });
+        return;
+      }
+
+      if (!status.built) {
+        updateClaw3dToolbar('offline', 'Claw3D not built');
+        showClaw3dOverlay({
+          mode: 'offline',
+          title: 'Claw3D build required',
+          message: 'Claw3D is installed but not built yet. Run npm run build inside vendor/claw3d, or switch to Office 2D.',
+          detail: 'Missing vendor/claw3d/.next',
+          showStart: false,
+          showSwitch2d: true,
+        });
+        return;
+      }
+
+      if (autoStart && !state.claw3dAutoStartTried) {
+        state.claw3dChecking = false;
+        await startClaw3d(false);
+        return;
+      }
+
+      updateClaw3dToolbar('offline');
+      showClaw3dOverlay({
+        mode: 'offline',
+        title: 'Claw3D 3D Office is offline',
+        message: 'Start the local Claw3D server to explore the full Three.js 3D office inside Mission Control.',
+        detail: `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`,
+        showStart: true,
+        startLabel: 'Start Claw3D 3D Office',
+        startDisabled: false,
+        showSwitch2d: true,
+      });
+    } catch (err) {
+      if (!state.claw3dLoaded) {
+        updateClaw3dToolbar('offline');
+        showClaw3dOverlay({
+          mode: 'error',
+          title: 'Claw3D status unavailable',
+          message: 'Could not reach /api/claw3d/status. Retry or switch to Office 2D.',
+          detail: err.message || 'Network error',
+          showStart: true,
+          startLabel: 'Start Claw3D 3D Office',
+          startDisabled: false,
+          showSwitch2d: true,
+        });
+      }
+    } finally {
+      state.claw3dChecking = false;
+    }
+  }
+
+  async function reloadClaw3d() {
+    if (els.btnClaw3dReload) els.btnClaw3dReload.classList.add('spinning');
+    try {
+      const status = await apiFetch('/api/claw3d/status');
+      applyClaw3dStatusMeta(status);
+      if (status && status.running) {
+        state.claw3dLoaded = false;
+        loadClaw3dIframe(true);
+        showToast('Claw3D 3D Office reloaded.', 'info', 1800);
+      } else {
+        await startClaw3d(true);
+      }
+    } catch (err) {
+      showToast(`Claw3D reload failed: ${err.message}`, 'error');
+    } finally {
+      if (els.btnClaw3dReload) {
+        window.setTimeout(() => els.btnClaw3dReload.classList.remove('spinning'), 300);
+      }
+    }
+  }
+
+  function syncVisualRenderers() {
+    const snapshot = getOfficeSnapshot();
+    if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.updateState === 'function') {
+      try {
+        window.MissionOffice2D.updateState(snapshot);
+      } catch (err) {
+        console.warn('MissionOffice2D.updateState error:', err);
+      }
+    }
+  }
+
+  function updateRendererVisibility() {
+    const inMission = state.activeTab === 'mission';
+    const show2d = inMission && state.visualMode === 'office2d';
+
+    if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.setVisible === 'function') {
+      try {
+        window.MissionOffice2D.setVisible(show2d);
+      } catch (err) {
+        console.warn('MissionOffice2D.setVisible error:', err);
+      }
+    }
+  }
+
+  function mountOffice2DIfReady() {
+    if (state.office2dMounted) return;
+    if (!els.office2dViewport || !window.MissionOffice2D || typeof window.MissionOffice2D.mount !== 'function') {
+      return;
+    }
+    try {
+      window.MissionOffice2D.mount(els.office2dViewport, {
+        onSelectAgent: (agentId) => selectAgent(agentId),
+      });
+      state.office2dMounted = true;
+      window.MissionOffice2D.updateState(getOfficeSnapshot());
+      updateRendererVisibility();
+    } catch (err) {
+      console.error('Failed to mount MissionOffice2D:', err);
+    }
+  }
+
+  async function persistVisualMode(mode) {
+    try {
+      await apiFetch('/api/prefs', {
+        method: 'POST',
+        body: JSON.stringify({ visual_mode: mode }),
+      });
+    } catch {
+      // Non-fatal if server doesn't persist prefs yet
+    }
+  }
+
+  function setVisualMode(mode, options = {}) {
+    const next = isValidVisualMode(mode) ? mode : 'normal';
+    const persist = options.persist !== false;
+    const syncStorage = options.syncLocalStorage !== false;
+
+    state.visualMode = next;
+    if (syncStorage) writeStoredVisualMode(next);
+
+    for (const btn of els.modeBtns) {
+      const isActive = btn.dataset.visualMode === next;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+
+    if (els.stageModeHint) {
+      els.stageModeHint.textContent = VISUAL_MODE_HINTS[next] || '';
+    }
+
+    if (els.claw3dStageTools) {
+      els.claw3dStageTools.classList.toggle('hidden', next !== 'office3d');
+    }
+
+    if (els.treeViewport) els.treeViewport.classList.toggle('hidden', next !== 'normal');
+    if (els.office3dViewport) els.office3dViewport.classList.toggle('hidden', next !== 'office3d');
+    if (els.office2dViewport) els.office2dViewport.classList.toggle('hidden', next !== 'office2d');
+    if (els.officeQuickPromptBar) els.officeQuickPromptBar.classList.toggle('hidden', next === 'normal');
+
+    if (next === 'office3d') {
+      if (state.claw3dLoaded) {
+        updateClaw3dToolbar('online');
+      }
+      checkClaw3dAndActivate({ autoStart: true });
+    }
+    if (next === 'office2d') mountOffice2DIfReady();
+
+    updateRendererVisibility();
+    syncVisualRenderers();
+    updateQuickPromptBar();
+
+    if (next === 'normal' && state.activeTab === 'mission') {
+      scheduleConnectors();
+    }
+
+    if (persist) {
+      persistVisualMode(next);
+    }
   }
 
   /* -------------------- State Normalization -------------------- */
@@ -323,7 +965,13 @@
     }
 
     ensureSelectedAgent();
+
+    if (snapshot.ui_prefs && isValidVisualMode(snapshot.ui_prefs.visual_mode)) {
+      setVisualMode(snapshot.ui_prefs.visual_mode, { persist: false, syncLocalStorage: true });
+    }
+
     renderAll();
+    syncVisualRenderers();
   }
 
   function ensureSelectedAgent() {
@@ -358,9 +1006,11 @@
     renderTree();
     renderChatHeader();
     renderChatMessages(true);
+    updateQuickPromptBar();
     renderActivities();
     renderWorktrees();
     updateModalDatalists();
+    syncVisualRenderers();
   }
 
   function renderCountersAndDemo() {
@@ -560,7 +1210,6 @@
       }
     }
 
-    // Fallback if a cycle prevented roots
     if (roots.length === 0 && agents.length > 0) {
       roots.push(agents[0]);
     }
@@ -585,7 +1234,6 @@
       current = next;
     }
 
-    // Include any unvisited nodes cleanly in the last row
     const leftovers = agents.filter((a) => !visited.has(a.id));
     if (leftovers.length > 0) levels.push(leftovers);
 
@@ -605,7 +1253,6 @@
     els.emptyTree.classList.add('hidden');
     els.treeCanvas.classList.remove('hidden');
 
-    // Preserve active inline input focus & selection before re-render
     const activeEl = document.activeElement;
     let focusAgentId = null;
     let focusRange = null;
@@ -676,7 +1323,6 @@
       card.appendChild(permBadge);
     }
 
-    // Header row
     const head = document.createElement('div');
     head.className = 'agent-card-head';
 
@@ -710,7 +1356,6 @@
     head.appendChild(badge);
     card.appendChild(head);
 
-    // Meta row (model, provider, worktree)
     const meta = document.createElement('div');
     meta.className = 'agent-meta-row';
 
@@ -730,6 +1375,30 @@
       meta.appendChild(providerChip);
     }
 
+    const fbCount = [agent.route_fallback_1, agent.route_fallback_2, agent.route_fallback_3].filter(Boolean).length;
+    if (fbCount > 0) {
+      const fbChip = document.createElement('span');
+      fbChip.className = 'meta-chip fallback';
+      fbChip.textContent = `+${fbCount} FB`;
+      fbChip.title = [
+        agent.route_fallback_1_label || agent.route_fallback_1,
+        agent.route_fallback_2_label || agent.route_fallback_2,
+        agent.route_fallback_3_label || agent.route_fallback_3,
+      ].filter(Boolean).map((x, i) => `FB${i + 1}: ${x}`).join('\n');
+      meta.appendChild(fbChip);
+    }
+
+    const modelBtn = document.createElement('button');
+    modelBtn.type = 'button';
+    modelBtn.className = 'btn-agent-model';
+    modelBtn.textContent = '⚙ Modell';
+    modelBtn.title = 'Előfizetés, modell és fallback lánc beállítása';
+    modelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openAgentModelModal(agent.id);
+    });
+    meta.appendChild(modelBtn);
+
     if (agent.worktree) {
       const wtChip = document.createElement('span');
       wtChip.className = 'meta-chip worktree';
@@ -745,7 +1414,6 @@
       card.appendChild(meta);
     }
 
-    // Last tool call chip
     const toolChip = document.createElement('div');
     toolChip.className = 'tool-chip';
     const toolPrefix = document.createElement('span');
@@ -759,7 +1427,6 @@
     toolChip.appendChild(toolText);
     card.appendChild(toolChip);
 
-    // Inline prompt input + Send
     const form = document.createElement('form');
     form.className = 'inline-prompt-form';
     form.setAttribute('autocomplete', 'off');
@@ -813,7 +1480,7 @@
 
   function drawConnectors() {
     const svg = els.treeConnectors;
-    if (!svg || state.activeTab !== 'mission') return;
+    if (!svg || state.activeTab !== 'mission' || state.visualMode !== 'normal') return;
 
     const canvasRect = els.treeCanvas.getBoundingClientRect();
     if (canvasRect.width === 0 || canvasRect.height === 0) return;
@@ -855,7 +1522,6 @@
 
       frag.appendChild(path);
 
-      // Anchor dot at child top
       const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       dot.setAttribute('cx', x2.toFixed(1));
       dot.setAttribute('cy', y2.toFixed(1));
@@ -874,6 +1540,30 @@
     svg.replaceChildren(frag);
   }
 
+  function updateQuickPromptBar() {
+    if (!els.quickPromptAgent || !els.quickPromptInput || !els.quickPromptSend) return;
+    const agent = state.selectedAgentId ? state.agents.get(state.selectedAgentId) : null;
+    const nameEl = els.quickPromptAgent.querySelector('.qp-name');
+
+    if (!agent) {
+      els.quickPromptAgent.className = 'quick-prompt-target empty';
+      if (nameEl) nameEl.textContent = 'No agent';
+      els.quickPromptInput.disabled = true;
+      els.quickPromptSend.disabled = true;
+      els.quickPromptInput.placeholder = 'Select an agent in the office to send a prompt...';
+      return;
+    }
+
+    const status = normalizeStatus(agent.status);
+    const label = agent.name || agent.id;
+    const sending = state.sendingAgents.has(agent.id);
+    els.quickPromptAgent.className = `quick-prompt-target status-${status.toLowerCase()}`;
+    if (nameEl) nameEl.textContent = label;
+    els.quickPromptInput.disabled = false;
+    els.quickPromptSend.disabled = sending;
+    els.quickPromptInput.placeholder = `Send prompt to ${label}...`;
+  }
+
   function renderChatHeader() {
     const agent = state.selectedAgentId ? state.agents.get(state.selectedAgentId) : null;
     if (!agent) {
@@ -881,11 +1571,12 @@
       els.chatAvatar.textContent = '--';
       els.chatAgentName.textContent = 'Select an agent';
       els.chatAgentStatus.classList.add('hidden');
-      els.chatAgentMeta.textContent = 'Click a card in the hierarchy tree to inspect messages';
+      els.chatAgentMeta.textContent = 'Click an agent card or desk to inspect live messages';
       els.chatHeaderTags.replaceChildren();
       els.chatInput.disabled = true;
       els.chatSendBtn.disabled = true;
       els.chatInput.placeholder = 'Select an agent first...';
+      updateQuickPromptBar();
       return;
     }
 
@@ -916,12 +1607,19 @@
       w.textContent = agent.worktree;
       tagsFrag.appendChild(w);
     }
+    const hdrModelBtn = document.createElement('button');
+    hdrModelBtn.type = 'button';
+    hdrModelBtn.className = 'btn-agent-model';
+    hdrModelBtn.textContent = '⚙ Modell & Fallback';
+    hdrModelBtn.addEventListener('click', () => openAgentModelModal(agent.id));
+    tagsFrag.appendChild(hdrModelBtn);
     els.chatHeaderTags.replaceChildren(tagsFrag);
 
     const sending = state.sendingAgents.has(agent.id);
     els.chatInput.disabled = false;
     els.chatSendBtn.disabled = sending;
     els.chatInput.placeholder = `Message ${agent.name || agent.id}... (Enter to send)`;
+    updateQuickPromptBar();
   }
 
   function renderChatMessages(forceScroll = false) {
@@ -929,7 +1627,7 @@
     if (!agent) {
       const empty = document.createElement('div');
       empty.className = 'chat-empty';
-      empty.textContent = 'Select an agent card to view its live conversation and tool calls.';
+      empty.textContent = 'Select an agent to view its live conversation and tool calls.';
       els.chatMessages.replaceChildren(empty);
       return;
     }
@@ -1093,7 +1791,6 @@
   }
 
   function updateModalDatalists() {
-    // Parent select options
     const prevParent = els.agentParentSelect.value;
     const parentFrag = document.createDocumentFragment();
     const noneOpt = document.createElement('option');
@@ -1116,7 +1813,6 @@
       if (root) els.agentParentSelect.value = root.id;
     }
 
-    // Worktree datalist
     const wtFrag = document.createDocumentFragment();
     for (const wt of state.worktrees) {
       if (!wt.branch) continue;
@@ -1127,18 +1823,82 @@
     els.worktreePresets.replaceChildren(wtFrag);
   }
 
-  function selectAgent(agentId) {
+  function renderTeamPresetMenu() {
+    if (!els.teamPresetMenu) return;
+    const frag = document.createDocumentFragment();
+
+    const header = document.createElement('div');
+    header.className = 'preset-menu-header';
+    header.textContent = '1-Click Team Launch → Mission Control';
+    frag.appendChild(header);
+
+    for (const preset of TEAM_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-option';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.presetId = preset.id;
+      btn.disabled = state.deployingTeam;
+
+      const top = document.createElement('div');
+      top.className = 'preset-option-top';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'preset-option-name';
+      nameEl.textContent = preset.name;
+      top.appendChild(nameEl);
+
+      const countEl = document.createElement('span');
+      countEl.className = 'preset-option-count';
+      countEl.textContent = `${preset.agents.length} agents`;
+      top.appendChild(countEl);
+
+      const descEl = document.createElement('div');
+      descEl.className = 'preset-option-desc';
+      descEl.textContent = preset.description;
+
+      const membersEl = document.createElement('div');
+      membersEl.className = 'preset-option-members';
+      membersEl.textContent = preset.agents.map((a) => a.name).join(' · ');
+
+      btn.appendChild(top);
+      btn.appendChild(descEl);
+      btn.appendChild(membersEl);
+      btn.addEventListener('click', () => deployTeamPreset(preset));
+
+      frag.appendChild(btn);
+    }
+
+    els.teamPresetMenu.replaceChildren(frag);
+  }
+
+  function toggleTeamPresetMenu(forceOpen) {
+    if (!els.teamPresetMenu || !els.btnDeployTeamToggle) return;
+    const isHidden = els.teamPresetMenu.classList.contains('hidden');
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : isHidden;
+    els.teamPresetMenu.classList.toggle('hidden', !nextOpen);
+    els.btnDeployTeamToggle.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  }
+
+  function selectAgent(agentId, options = {}) {
     if (!agentId || !state.agents.has(agentId)) return;
-    if (state.selectedAgentId === agentId) return;
+    const changed = state.selectedAgentId !== agentId;
     state.selectedAgentId = agentId;
 
-    // Update card selection classes without full tree rebuild
     for (const card of els.treeLevels.querySelectorAll('.agent-card')) {
       card.classList.toggle('selected', card.dataset.agentId === agentId);
     }
-    scheduleConnectors();
-    renderChatHeader();
-    renderChatMessages(true);
+    if (changed) {
+      scheduleConnectors();
+      renderChatHeader();
+      renderChatMessages(true);
+      syncVisualRenderers();
+    } else {
+      updateQuickPromptBar();
+    }
+    if (!options.fromClaw3d) {
+      postFocusAgentToClaw3d(agentId);
+    }
   }
 
   /* -------------------- Actions -------------------- */
@@ -1170,6 +1930,7 @@
       state.resolvingPerms.delete(requestId);
       renderPermissions();
       renderCountersAndDemo();
+      syncVisualRenderers();
     }
   }
 
@@ -1193,6 +1954,7 @@
       state.sendingAgents.delete(agentId);
       renderTree();
       renderChatHeader();
+      syncVisualRenderers();
     }
   }
 
@@ -1214,7 +1976,8 @@
         renderWorktrees();
         updateModalDatalists();
       }
-      showToast(`Project directory updated`, 'success');
+      syncVisualRenderers();
+      showToast('Project directory updated', 'success');
     } catch (err) {
       showToast(`Invalid project path: ${err.message}`, 'error');
     } finally {
@@ -1249,17 +2012,69 @@
     }
   }
 
-  async function refreshPool() {
-    els.btnRefreshPool.classList.add('spinning');
+  async function clearSession() {
+    if (!els.btnClearSession) return;
+    els.btnClearSession.disabled = true;
+    try {
+      await apiFetch('/api/state/reset', { method: 'POST' });
+      state.agents.clear();
+      state.permissions.clear();
+      state.activities = [];
+      state.selectedAgentId = null;
+      state.demoRunning = false;
+      state.drafts.clear();
+      renderAll();
+      showToast('Session cleared — ready for a fresh launch.', 'info');
+    } catch (err) {
+      showToast(`Failed to clear session: ${err.message}`, 'error');
+    } finally {
+      els.btnClearSession.disabled = false;
+    }
+  }
+
+  async function deployTeamPreset(preset) {
+    if (!preset || state.deployingTeam) return;
+    state.deployingTeam = true;
+    renderTeamPresetMenu();
+    toggleTeamPresetMenu(false);
+
+    try {
+      const res = await apiFetch('/api/team/deploy', {
+        method: 'POST',
+        body: JSON.stringify({
+          team_name: preset.name,
+          agents: preset.agents,
+        }),
+      });
+      if (res && Array.isArray(res.agents)) {
+        for (const a of res.agents) upsertAgent(a);
+        ensureSelectedAgent();
+        renderAll();
+      }
+      switchTab('mission');
+      const count = (res && typeof res.count === 'number') ? res.count : preset.agents.length;
+      showToast(`Deployed "${preset.name}" (${count} agents) to Mission Control.`, 'success');
+    } catch (err) {
+      showToast(`Team deploy failed: ${err.message}`, 'error');
+    } finally {
+      state.deployingTeam = false;
+      renderTeamPresetMenu();
+    }
+  }
+
+  async function refreshPool(opts = {}) {
+    const silent = Boolean(opts && opts.silent);
+    if (!silent) els.btnRefreshPool.classList.add('spinning');
     try {
       const data = await apiFetch('/api/pool');
       state.pool = (data && data.pool) ? data.pool : (data || {});
       renderPool();
-      showToast('Provider pool status refreshed.', 'info', 1800);
+      syncVisualRenderers();
+      if (!silent) showToast('Provider pool status refreshed.', 'info', 1800);
     } catch (err) {
-      showToast(`Pool refresh failed: ${err.message}`, 'error');
+      if (!silent) showToast(`Pool refresh failed: ${err.message}`, 'error');
     } finally {
-      window.setTimeout(() => els.btnRefreshPool.classList.remove('spinning'), 300);
+      if (!silent) window.setTimeout(() => els.btnRefreshPool.classList.remove('spinning'), 300);
     }
   }
 
@@ -1278,9 +2093,16 @@
     }
   }
 
-  function openNewAgentModal() {
+  async function openNewAgentModal() {
     updateModalDatalists();
     els.agentModal.classList.remove('hidden');
+    await loadModelsCatalog();
+    const groups = (settingsState.catalog && settingsState.catalog.groups) || [];
+    const defRoute = (settingsState.catalog && settingsState.catalog.routing && settingsState.catalog.routing.primary) || '';
+    populateRouteSelect(els.agentRoutePrimary, groups, defRoute, { allowEmpty: true, emptyLabel: 'Alapértelmezett (CCR)' });
+    populateRouteSelect(els.agentRouteFb1, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.agentRouteFb2, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.agentRouteFb3, groups, '', { allowEmpty: true, emptyLabel: 'Nincs' });
     window.setTimeout(() => {
       const nameInput = document.getElementById('agent-name');
       if (nameInput) nameInput.focus();
@@ -1294,11 +2116,18 @@
   async function submitNewAgent(e) {
     e.preventDefault();
     const formData = new FormData(els.agentForm);
+    const routePrimary = String(formData.get('route_primary') || '').trim();
+    const byRoute = (settingsState.catalog && settingsState.catalog.by_route) || {};
+    const primaryInfo = routePrimary ? byRoute[routePrimary] : null;
     const payload = {
       name: String(formData.get('name') || '').trim(),
       role: String(formData.get('role') || '').trim() || 'Subagent',
-      model: String(formData.get('model') || '').trim() || 'claude-sonnet-4-5',
-      provider: String(formData.get('provider') || '').trim() || 'CLIProxyAPI #1',
+      model: (primaryInfo && primaryInfo.model) || String(formData.get('model') || '').trim() || 'claude-sonnet-5-6',
+      provider: (primaryInfo && primaryInfo.provider) || String(formData.get('provider') || '').trim() || 'CLIProxyAPI',
+      route_primary: routePrimary,
+      route_fallback_1: String(formData.get('route_fallback_1') || '').trim(),
+      route_fallback_2: String(formData.get('route_fallback_2') || '').trim(),
+      route_fallback_3: String(formData.get('route_fallback_3') || '').trim(),
       parent_id: String(formData.get('parent_id') || '').trim() || null,
       worktree: String(formData.get('worktree') || '').trim() || '',
     };
@@ -1331,11 +2160,12 @@
     }
   }
 
-  /* -------------------- Tabs & Iframes -------------------- */
+  /* -------------------- Tabs -------------------- */
 
   function switchTab(tabName) {
     if (!els.tabViews[tabName]) return;
     state.activeTab = tabName;
+    toggleTeamPresetMenu(false);
 
     for (const btn of els.tabBtns) {
       const isActive = btn.dataset.tab === tabName;
@@ -1347,15 +2177,13 @@
       view.classList.toggle('active', name === tabName);
     }
 
-    // Lazy-load iframes once on first visit so switching tabs preserves state
     if (tabName === 'designer' && !els.iframeDesigner.getAttribute('src')) {
       els.iframeDesigner.setAttribute('src', els.iframeDesigner.dataset.src || '/designer');
     }
-    if (tabName === 'office' && !els.iframeOffice.getAttribute('src')) {
-      els.iframeOffice.setAttribute('src', els.iframeOffice.dataset.src || '/office');
-    }
 
-    if (tabName === 'mission') {
+    updateRendererVisibility();
+
+    if (tabName === 'mission' && state.visualMode === 'normal') {
       scheduleConnectors();
     }
   }
@@ -1391,6 +2219,7 @@
             renderChatMessages(false);
           }
         }
+        syncVisualRenderers();
         break;
       }
 
@@ -1423,6 +2252,7 @@
             renderChatMessages(true);
           }
         }
+        syncVisualRenderers();
         break;
       }
 
@@ -1437,6 +2267,7 @@
         renderCountersAndDemo();
         renderTree();
         renderChatHeader();
+        syncVisualRenderers();
         showToast(
           `Approval needed: ${req.agent_name || req.agent_id || 'Agent'} wants ${req.tool_name || 'tool'}`,
           'warning',
@@ -1463,12 +2294,14 @@
         renderCountersAndDemo();
         renderTree();
         renderChatHeader();
+        syncVisualRenderers();
         break;
       }
 
       case 'pool_status':
         state.pool = data.pool || data || {};
         renderPool();
+        syncVisualRenderers();
         break;
 
       case 'worktrees_update':
@@ -1487,12 +2320,21 @@
           renderWorktrees();
           updateModalDatalists();
         }
+        syncVisualRenderers();
         break;
 
       case 'demo_status': {
         const running = typeof data.demo_running === 'boolean' ? data.demo_running : Boolean(data.running);
         state.demoRunning = running;
         renderCountersAndDemo();
+        break;
+      }
+
+      case 'prefs_update': {
+        const prefs = data.ui_prefs || data;
+        if (prefs && isValidVisualMode(prefs.visual_mode)) {
+          setVisualMode(prefs.visual_mode, { persist: false, syncLocalStorage: true });
+        }
         break;
       }
 
@@ -1530,6 +2372,7 @@
       'worktrees_update',
       'project_changed',
       'demo_status',
+      'prefs_update',
     ];
 
     for (const evtName of eventNames) {
@@ -1553,13 +2396,1126 @@
     };
   }
 
+  /* -------------------- Settings Modal (OAuth Pool & API Keys) -------------------- */
+
+  async function copyText(text, successMsg) {
+    const val = String(text || '').trim();
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(successMsg || 'Vágólapra másolva.', 'info', 2200);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg || 'Vágólapra másolva.', 'info', 2200);
+      } catch {
+        showToast('Nem sikerült másolni — jelöld ki kézzel.', 'warning');
+      }
+      ta.remove();
+    }
+  }
+
+  function stopOAuthPolling() {
+    if (settingsState.pollTimer) {
+      window.clearInterval(settingsState.pollTimer);
+      settingsState.pollTimer = null;
+    }
+  }
+
+  function startOAuthPolling() {
+    if (settingsState.pollTimer) return;
+    settingsState.pollTimer = window.setInterval(pollOAuthStatus, 900);
+  }
+
+  function switchSettingsTab(tab) {
+    const target = tab === 'apikeys' ? 'apikeys' : (tab === 'routing' ? 'routing' : 'oauth');
+    settingsState.activeTab = target;
+    for (const btn of els.settingsTabs) {
+      const active = btn.dataset.settingsTab === target;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    if (els.settingsPaneOAuth) els.settingsPaneOAuth.classList.toggle('hidden', target !== 'oauth');
+    if (els.settingsPaneApiKeys) els.settingsPaneApiKeys.classList.toggle('hidden', target !== 'apikeys');
+    if (els.settingsPaneRouting) els.settingsPaneRouting.classList.toggle('hidden', target !== 'routing');
+    if (target === 'routing') {
+      loadModelsCatalog().then(() => renderRoutingTab());
+    }
+  }
+
+  function openSettingsModal(initialTab = 'oauth') {
+    if (!els.settingsModal) return;
+    settingsState.open = true;
+    els.settingsModal.classList.remove('hidden');
+    switchSettingsTab(initialTab);
+    loadSettingsProviders();
+    loadSettingsUsage(false);
+    loadModelsCatalog().then(() => {
+      if (settingsState.activeTab === 'routing') renderRoutingTab();
+    });
+  }
+
+  function populateRouteSelect(selectEl, groups, selectedValue = '', opts = {}) {
+    if (!selectEl) return;
+    const allowEmpty = opts.allowEmpty !== false;
+    const emptyLabel = opts.emptyLabel || 'Nincs';
+    selectEl.replaceChildren();
+    if (allowEmpty) {
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = emptyLabel;
+      selectEl.appendChild(emptyOpt);
+    }
+    let found = !selectedValue;
+    for (const g of (groups || [])) {
+      const og = document.createElement('optgroup');
+      og.label = g.label || g.group_id || 'Provider';
+      for (const item of (g.options || [])) {
+        const opt = document.createElement('option');
+        opt.value = item.route;
+        opt.textContent = item.pricing_label ? `${item.model} [${item.pricing_label}]` : item.model;
+        if (item.route === selectedValue) found = true;
+        og.appendChild(opt);
+      }
+      if (og.children.length > 0) selectEl.appendChild(og);
+    }
+    if (selectedValue && !found) {
+      const extra = document.createElement('option');
+      extra.value = selectedValue;
+      extra.textContent = `${selectedValue} (jelenlegi)`;
+      selectEl.appendChild(extra);
+    }
+    selectEl.value = selectedValue || '';
+  }
+
+  async function loadModelsCatalog() {
+    try {
+      const data = await apiFetch('/api/settings/models-catalog');
+      settingsState.catalog = data;
+      return data;
+    } catch {
+      return settingsState.catalog;
+    }
+  }
+
+  function renderClaudeAppMode(info) {
+    if (!els.claudeAppModeBadge || !els.btnClaudeModeNative || !els.btnClaudeModeCcr) return;
+    const st = info || (settingsState.catalog && settingsState.catalog.claude_app_mode) || (settingsState.data && settingsState.data.claude_app_mode) || null;
+    if (!st) return;
+    const isNative = st.mode === 'native';
+    els.claudeAppModeBadge.className = `pricing-badge ${isNative ? 'is-free' : 'is-freemium'}`;
+    els.claudeAppModeBadge.textContent = isNative ? 'Eredeti Claude' : 'CCR (3P Gateway)';
+    els.btnClaudeModeNative.classList.toggle('active', isNative);
+    els.btnClaudeModeCcr.classList.toggle('active', !isNative);
+    if (els.claudeAppModeHint) {
+      if (st.claude_desktop_running) {
+        els.claudeAppModeHint.textContent = 'A Claude Desktop jelenleg fut — módváltás után zárd be teljesen (a tálcáról is), majd indítsd újra, hogy a modelllista frissüljön.';
+        els.claudeAppModeHint.classList.remove('hidden');
+      } else {
+        els.claudeAppModeHint.textContent = '';
+        els.claudeAppModeHint.classList.add('hidden');
+      }
+    }
+  }
+
+  async function switchClaudeAppMode(mode) {
+    if (!els.btnClaudeModeNative || !els.btnClaudeModeCcr) return;
+    els.btnClaudeModeNative.disabled = true;
+    els.btnClaudeModeCcr.disabled = true;
+    try {
+      const res = await apiFetch('/api/settings/claude-app-mode', {
+        method: 'POST',
+        body: JSON.stringify({ mode }),
+      });
+      if (res.catalog) {
+        settingsState.catalog = res.catalog;
+      }
+      if (res.claude_app_mode && settingsState.data) {
+        settingsState.data.claude_app_mode = res.claude_app_mode;
+      }
+      renderClaudeAppMode(res.claude_app_mode);
+      renderRoutingTab();
+      const running = Boolean(res.claude_app_mode && res.claude_app_mode.claude_desktop_running);
+      const baseMsg = mode === 'native'
+        ? 'Eredeti Claude mód aktiválva — a rendes Claude alkalmazás visszakapja a beépített modelleket.'
+        : 'CCR (3P Gateway) mód aktiválva — a Claude Desktop a CCR modelllistáját fogja használni.';
+      showToast(running ? `${baseMsg} Zárd be és indítsd újra a Claude Desktopot!` : baseMsg, 'success');
+    } catch (err) {
+      showToast(`Módváltás sikertelen: ${err.message}`, 'error');
+    } finally {
+      els.btnClaudeModeNative.disabled = false;
+      els.btnClaudeModeCcr.disabled = false;
+    }
+  }
+
+  function renderRoutingTab() {
+    const cat = settingsState.catalog;
+    if (!cat) return;
+    renderClaudeAppMode(cat.claude_app_mode);
+    const groups = cat.groups || [];
+    const r = cat.routing || {};
+    populateRouteSelect(els.routeGlobalPrimary, groups, r.primary || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
+    populateRouteSelect(els.routeGlobalThink, groups, r.think || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
+    populateRouteSelect(els.routeGlobalFb1, groups, r.fallback1 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.routeGlobalFb2, groups, r.fallback2 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.routeGlobalFb3, groups, r.fallback3 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.routeGlobalBg, groups, r.background || '', { allowEmpty: true, emptyLabel: 'Automatikus' });
+
+    if (!els.settingsAgentsRoutingList) return;
+    els.settingsAgentsRoutingList.replaceChildren();
+    const agents = Array.from(state.agents.values());
+    if (agents.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'accounts-empty-card';
+      empty.textContent = 'Jelenleg nincs aktív agent. A fenti Fő Agent beállítás minden új munkamenetre érvényes lesz.';
+      els.settingsAgentsRoutingList.appendChild(empty);
+      return;
+    }
+    for (const a of agents) {
+      const card = document.createElement('div');
+      card.className = 'account-card';
+      const headRow = document.createElement('div');
+      headRow.className = 'account-card-head';
+      const main = document.createElement('div');
+      main.className = 'account-card-main';
+      const top = document.createElement('div');
+      top.className = 'account-card-top';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'account-display-name';
+      nameEl.textContent = a.name || a.id;
+      const badge = document.createElement('span');
+      badge.className = 'account-provider-badge';
+      badge.textContent = a.route_primary_label || `${a.model || 'default'} (${a.provider || 'CCR'})`;
+      top.append(nameEl, badge);
+      const chainParts = [
+        a.route_fallback_1 ? `FB1: ${a.route_fallback_1_label || a.route_fallback_1}` : '',
+        a.route_fallback_2 ? `FB2: ${a.route_fallback_2_label || a.route_fallback_2}` : '',
+        a.route_fallback_3 ? `FB3: ${a.route_fallback_3_label || a.route_fallback_3}` : '',
+      ].filter(Boolean);
+      const sub = document.createElement('div');
+      sub.className = 'fallback-chain-line';
+      sub.textContent = chainParts.length > 0 ? chainParts.join('  →  ') : 'Fallback: globális CCR lánc';
+      main.append(top, sub);
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-secondary btn-xs';
+      editBtn.textContent = 'Beállítás';
+      editBtn.addEventListener('click', () => openAgentModelModal(a.id));
+      headRow.append(main, editBtn);
+      card.appendChild(headRow);
+      els.settingsAgentsRoutingList.appendChild(card);
+    }
+  }
+
+  async function saveGlobalRouting(e) {
+    e.preventDefault();
+    if (!els.btnSaveRouting) return;
+    els.btnSaveRouting.disabled = true;
+    els.btnSaveRouting.textContent = 'Alkalmazás...';
+    try {
+      const payload = await apiFetch('/api/settings/routing', {
+        method: 'POST',
+        body: JSON.stringify({
+          primary: els.routeGlobalPrimary ? els.routeGlobalPrimary.value : '',
+          think: els.routeGlobalThink ? els.routeGlobalThink.value : '',
+          background: els.routeGlobalBg ? els.routeGlobalBg.value : '',
+          fallback1: els.routeGlobalFb1 ? els.routeGlobalFb1.value : '',
+          fallback2: els.routeGlobalFb2 ? els.routeGlobalFb2.value : '',
+          fallback3: els.routeGlobalFb3 ? els.routeGlobalFb3.value : '',
+        }),
+      });
+      settingsState.catalog = payload;
+      renderRoutingTab();
+      showToast('Fő Agent és globális CCR routing frissítve!', 'success');
+    } catch (err) {
+      showToast(`Routing mentése sikertelen: ${err.message}`, 'error');
+    } finally {
+      els.btnSaveRouting.disabled = false;
+      els.btnSaveRouting.textContent = 'Mentés & CCR alkalmazás';
+    }
+  }
+
+  async function openAgentModelModal(agentId) {
+    const agent = state.agents.get(agentId);
+    if (!agent || !els.agentModelModal) return;
+    settingsState.editingAgentId = agentId;
+    if (els.agentModelModalSub) {
+      els.agentModelModalSub.textContent = `${agent.name || agentId} · ${agent.role || 'Agent'}`;
+    }
+    if (els.agentCfgSyncGlobalWrap) {
+      els.agentCfgSyncGlobalWrap.classList.toggle('hidden', agentId !== 'pm');
+    }
+    if (els.agentCfgSyncGlobal) {
+      els.agentCfgSyncGlobal.checked = agentId === 'pm';
+    }
+    els.agentModelModal.classList.remove('hidden');
+    await loadModelsCatalog();
+    const groups = (settingsState.catalog && settingsState.catalog.groups) || [];
+    populateRouteSelect(els.agentCfgPrimary, groups, agent.route_primary || '', { allowEmpty: true, emptyLabel: 'Alapértelmezett (CCR)' });
+    populateRouteSelect(els.agentCfgFb1, groups, agent.route_fallback_1 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.agentCfgFb2, groups, agent.route_fallback_2 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+    populateRouteSelect(els.agentCfgFb3, groups, agent.route_fallback_3 || '', { allowEmpty: true, emptyLabel: 'Nincs' });
+  }
+
+  function closeAgentModelModal() {
+    if (els.agentModelModal) els.agentModelModal.classList.add('hidden');
+    settingsState.editingAgentId = '';
+  }
+
+  async function submitAgentModelConfig(e) {
+    e.preventDefault();
+    const aid = settingsState.editingAgentId;
+    if (!aid || !els.btnSubmitAgentModel) return;
+    els.btnSubmitAgentModel.disabled = true;
+    try {
+      const res = await apiFetch('/api/agents/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          agent_id: aid,
+          route_primary: els.agentCfgPrimary ? els.agentCfgPrimary.value : '',
+          route_fallback_1: els.agentCfgFb1 ? els.agentCfgFb1.value : '',
+          route_fallback_2: els.agentCfgFb2 ? els.agentCfgFb2.value : '',
+          route_fallback_3: els.agentCfgFb3 ? els.agentCfgFb3.value : '',
+          sync_as_global_default: Boolean(aid === 'pm' && els.agentCfgSyncGlobal && els.agentCfgSyncGlobal.checked),
+        }),
+      });
+      if (res && res.agent) {
+        upsertAgent(res.agent);
+      }
+      closeAgentModelModal();
+      renderAll();
+      if (settingsState.activeTab === 'routing') {
+        await loadModelsCatalog();
+        renderRoutingTab();
+      }
+      showToast('Agent modell és fallback lánc mentve.', 'success');
+    } catch (err) {
+      showToast(`Mentés sikertelen: ${err.message}`, 'error');
+    } finally {
+      els.btnSubmitAgentModel.disabled = false;
+    }
+  }
+
+  function closeSettingsModal() {
+    closeAddAccountModal();
+    closeAddApiModal();
+    if (!els.settingsModal) return;
+    settingsState.open = false;
+    els.settingsModal.classList.add('hidden');
+    stopOAuthPolling();
+  }
+
+  function renderOAuthJobBanner(job) {
+    if (!els.oauthJobBanner) return;
+    if (!job || !job.status || job.status === 'idle') {
+      els.oauthJobBanner.classList.add('hidden');
+      return;
+    }
+    els.oauthJobBanner.classList.remove('hidden');
+    els.oauthJobBanner.classList.toggle('is-success', job.status === 'success');
+    els.oauthJobBanner.classList.toggle('is-error', job.status === 'error');
+
+    const statusLabels = {
+      starting: 'Indítás...',
+      waiting: 'Várakozás a jóváhagyásra...',
+      success: 'Sikeres belépés!',
+      error: 'Hiba történt',
+      cancelled: 'Megszakítva',
+    };
+    const label = job.provider_label || job.provider || 'OAuth';
+    const customPart = job.account_name ? ` · ${job.account_name}` : '';
+    const modeLabel = job.mode === 'device' ? 'Device Code' : job.mode === 'no_browser' ? 'Inkognitó URL' : 'Böngésző';
+    els.oauthJobTitle.textContent = `${label}${customPart} (${modeLabel})`;
+    els.oauthJobStatusPill.textContent = statusLabels[job.status] || job.status;
+
+    const active = job.status === 'starting' || job.status === 'waiting';
+    els.btnOAuthCancel.classList.toggle('hidden', !active);
+
+    if (job.device_code) {
+      els.oauthDeviceBox.classList.remove('hidden');
+      els.oauthDeviceCode.textContent = job.device_code;
+    } else {
+      els.oauthDeviceBox.classList.add('hidden');
+      els.oauthDeviceCode.textContent = '';
+    }
+
+    if (job.auth_url) {
+      els.oauthUrlRow.classList.remove('hidden');
+      els.oauthAuthLink.href = job.auth_url;
+      els.oauthAuthLink.textContent = job.auth_url.length > 90
+        ? `${job.auth_url.slice(0, 88)}…`
+        : job.auth_url;
+    } else {
+      els.oauthUrlRow.classList.add('hidden');
+      els.oauthAuthLink.href = '#';
+    }
+
+    if (job.status === 'success') {
+      els.oauthJobMsg.textContent = job.saved_file
+        ? `Elmentve: ${job.saved_file} · CCR szinkronizálva.`
+        : 'Token elmentve és CCR szinkronizálva.';
+    } else if (job.status === 'error') {
+      els.oauthJobMsg.textContent = job.error || 'Sikertelen OAuth bejelentkezés.';
+    } else if (job.status === 'cancelled') {
+      els.oauthJobMsg.textContent = 'A bejelentkezési folyamat leállítva.';
+    } else {
+      const logs = Array.isArray(job.logs) ? job.logs : [];
+      els.oauthJobMsg.textContent = logs.length > 0 ? logs[logs.length - 1] : 'Várakozás a CLIProxyAPI válaszára...';
+    }
+  }
+
+  function renderLiveModelsStrip(models) {
+    if (!els.settingsLiveModels || !els.settingsLiveModelsCount) return;
+    const list = Array.isArray(models) ? models : [];
+    els.settingsLiveModelsCount.textContent = String(list.length);
+    els.settingsLiveModels.replaceChildren();
+    if (list.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'provider-account-empty';
+      empty.textContent = 'Nincs aktív CLIProxyAPI modell (adj hozzá egy fiókot a + New Account gombbal).';
+      els.settingsLiveModels.appendChild(empty);
+      return;
+    }
+    for (const m of list) {
+      const chip = document.createElement('span');
+      chip.className = 'model-chip';
+      chip.textContent = String(m);
+      els.settingsLiveModels.appendChild(chip);
+    }
+  }
+
+  function formatCompactNumber(num) {
+    const n = Number(num) || 0;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+    return String(Math.round(n));
+  }
+
+  function formatResetTime(val) {
+    if (val === null || val === undefined || val === '') return '';
+    let dt = null;
+    if (typeof val === 'number') {
+      dt = new Date(val > 1e12 ? val : val * 1000);
+    } else if (typeof val === 'string') {
+      const parsed = Date.parse(val);
+      if (!Number.isNaN(parsed)) dt = new Date(parsed);
+    }
+    if (!dt || Number.isNaN(dt.getTime())) return '';
+    const now = new Date();
+    const sameDay = dt.toDateString() === now.toDateString();
+    try {
+      if (sameDay) {
+        return dt.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' });
+      }
+      return dt.toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  function buildUsageMetersBlock(usageEntry, loading) {
+    const wrap = document.createElement('div');
+    wrap.className = 'usage-meters';
+
+    if (!usageEntry) {
+      const line = document.createElement('div');
+      line.className = 'usage-ccr-line';
+      line.textContent = loading ? 'Keretek lekérdezése...' : 'Keretadat még nem töltődött be.';
+      wrap.appendChild(line);
+      return wrap;
+    }
+
+    if (usageEntry.summary) {
+      const sum = document.createElement('div');
+      sum.className = 'usage-summary-line';
+      sum.textContent = usageEntry.summary;
+      wrap.appendChild(sum);
+    }
+
+    const meters = Array.isArray(usageEntry.meters) ? usageEntry.meters : [];
+    for (const m of meters) {
+      const remPct = Math.max(0, Math.min(100, Number(m.remaining_pct) || 0));
+      const row = document.createElement('div');
+      row.className = 'usage-meter-row';
+
+      const head = document.createElement('div');
+      head.className = 'usage-meter-head';
+      const lbl = document.createElement('span');
+      lbl.className = 'usage-meter-label';
+      lbl.textContent = m.label || '';
+
+      const detail = document.createElement('span');
+      detail.className = 'usage-meter-detail';
+      const rst = formatResetTime(m.resets_at);
+      detail.textContent = `${m.detail || `${remPct}% maradt`}${rst ? ` · reset: ${rst}` : ''}`;
+      head.append(lbl, detail);
+
+      const track = document.createElement('div');
+      track.className = 'usage-bar-track';
+      const fill = document.createElement('div');
+      const tone = remPct >= 50 ? 'is-ok' : remPct >= 20 ? 'is-warn' : 'is-low';
+      fill.className = `usage-bar-fill ${tone}`;
+      fill.style.width = `${remPct}%`;
+      track.appendChild(fill);
+
+      row.append(head, track);
+      wrap.appendChild(row);
+    }
+
+    if (usageEntry.error) {
+      const err = document.createElement('div');
+      err.className = 'usage-error-line';
+      err.textContent = `Kvóta lekérdezés sikertelen: ${usageEntry.error}`;
+      wrap.appendChild(err);
+    } else if (usageEntry.note && meters.length === 0 && !usageEntry.summary) {
+      const note = document.createElement('div');
+      note.className = 'usage-ccr-line';
+      note.textContent = usageEntry.note;
+      wrap.appendChild(note);
+    }
+
+    const todayReq = Number(usageEntry.ccr_today_requests) || 0;
+    const totalReq = Number(usageEntry.ccr_total_requests) || 0;
+    if (todayReq > 0 || totalReq > 0) {
+      const todayTok = formatCompactNumber(usageEntry.ccr_today_tokens || 0);
+      const todayCost = Number(usageEntry.ccr_today_cost_usd) || 0;
+      const costPart = todayCost > 0.0001 ? ` · $${todayCost.toFixed(4)}` : '';
+      const ccrLine = document.createElement('div');
+      ccrLine.className = 'usage-ccr-line';
+      ccrLine.textContent = `CCR ma: ${todayReq} kérés · ${todayTok} token${costPart} (összesen: ${totalReq} kérés)`;
+      wrap.appendChild(ccrLine);
+    }
+
+    return wrap;
+  }
+
+  async function loadSettingsUsage(forceRefresh = false) {
+    if (settingsState.usageLoading && !forceRefresh) return;
+    settingsState.usageLoading = true;
+    if (els.btnRefreshUsage) {
+      els.btnRefreshUsage.disabled = true;
+      els.btnRefreshUsage.textContent = 'Frissítés...';
+    }
+    try {
+      const payload = await apiFetch(`/api/settings/usage${forceRefresh ? '?refresh=1' : ''}`);
+      settingsState.usage = payload;
+      if (settingsState.data) {
+        const flatAccounts = Array.isArray(settingsState.data.accounts)
+          ? settingsState.data.accounts
+          : (settingsState.data.oauth_providers || []).flatMap((p) => p.accounts || []);
+        renderConnectedAccounts(flatAccounts);
+        renderConfiguredApis(settingsState.data.configured_apis || []);
+      }
+      if (forceRefresh) {
+        showToast('Keretek frissítve.', 'success', 2000);
+      }
+    } catch (err) {
+      if (forceRefresh) {
+        showToast(`Keretek frissítése sikertelen: ${err.message}`, 'error');
+      }
+    } finally {
+      settingsState.usageLoading = false;
+      if (els.btnRefreshUsage) {
+        els.btnRefreshUsage.disabled = false;
+        els.btnRefreshUsage.textContent = 'Keretek frissítése';
+      }
+    }
+  }
+
+  function renderConnectedAccounts(accounts) {
+    if (!els.accountsList) return;
+    const list = Array.isArray(accounts) ? accounts : [];
+    if (els.settingsAccountsCount) {
+      els.settingsAccountsCount.textContent = String(list.length);
+    }
+    els.accountsList.replaceChildren();
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'accounts-empty-card';
+      const txt = document.createElement('div');
+      txt.textContent = 'Még nincs csatlakoztatott OAuth fiók.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = '+ New Account';
+      btn.addEventListener('click', openAddAccountModal);
+      empty.append(txt, btn);
+      els.accountsList.appendChild(empty);
+      return;
+    }
+
+    const usageMap = (settingsState.usage && settingsState.usage.accounts) || {};
+
+    for (const acc of list) {
+      const card = document.createElement('div');
+      card.className = 'account-card';
+
+      const headRow = document.createElement('div');
+      headRow.className = 'account-card-head';
+
+      const main = document.createElement('div');
+      main.className = 'account-card-main';
+
+      const top = document.createElement('div');
+      top.className = 'account-card-top';
+      const badge = document.createElement('span');
+      badge.className = 'account-provider-badge';
+      badge.textContent = acc.provider_label || acc.provider;
+      const nameEl = document.createElement('span');
+      nameEl.className = 'account-display-name';
+      nameEl.textContent = acc.display_name || acc.label || acc.filename;
+      top.append(badge, nameEl);
+
+      const uEntry = usageMap[acc.filename] || null;
+      if (uEntry && uEntry.tier) {
+        const tierPill = document.createElement('span');
+        tierPill.className = 'usage-tier-pill';
+        tierPill.textContent = uEntry.tier;
+        top.appendChild(tierPill);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'account-card-meta';
+      const emailPart = acc.account_email && acc.account_email !== acc.display_name ? `${acc.account_email} · ` : '';
+      meta.textContent = `${emailPart}${acc.filename}`;
+
+      main.append(top, meta);
+
+      const btns = document.createElement('div');
+      btns.className = 'provider-account-btns';
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'btn btn-ghost btn-xs';
+      renameBtn.textContent = 'Átnevezés';
+      renameBtn.addEventListener('click', () => renameOAuthAccount(acc));
+
+      const switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'btn btn-secondary btn-xs';
+      switchBtn.title = 'Leválasztás és belépés másik fiókkal';
+      switchBtn.textContent = 'Fiókcsere';
+      switchBtn.addEventListener('click', () => {
+        switchOAuthAccount(acc.filename, acc.provider, acc.switch_mode || 'no_browser', acc.custom_name || '');
+      });
+
+      const logoutBtn = document.createElement('button');
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn btn-danger btn-xs';
+      logoutBtn.title = 'Fiók leválasztása és token törlése';
+      logoutBtn.textContent = 'Kijelentkezés';
+      logoutBtn.addEventListener('click', () => deleteOAuthAccount(acc.filename, acc.display_name || acc.filename));
+
+      btns.append(renameBtn, switchBtn, logoutBtn);
+      headRow.append(main, btns);
+      card.append(headRow, buildUsageMetersBlock(uEntry, settingsState.usageLoading));
+      els.accountsList.appendChild(card);
+    }
+  }
+
+  function renderConfiguredApis(apis) {
+    if (!els.apiEntriesList) return;
+    const list = Array.isArray(apis) ? apis : [];
+    if (els.settingsApisCount) {
+      els.settingsApisCount.textContent = String(list.length);
+    }
+    els.apiEntriesList.replaceChildren();
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'accounts-empty-card';
+      const txt = document.createElement('div');
+      txt.textContent = 'Még nincs felvett API szolgáltató.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = '+ Hozzáadás';
+      btn.addEventListener('click', () => openAddApiModal(null));
+      empty.append(txt, btn);
+      els.apiEntriesList.appendChild(empty);
+      return;
+    }
+
+    const usageMap = (settingsState.usage && settingsState.usage.apis) || {};
+
+    for (const api of list) {
+      const card = document.createElement('div');
+      card.className = 'api-entry-card';
+
+      const headRow = document.createElement('div');
+      headRow.className = 'account-card-head';
+
+      const main = document.createElement('div');
+      main.className = 'account-card-main';
+
+      const top = document.createElement('div');
+      top.className = 'account-card-top';
+      const badge = document.createElement('span');
+      badge.className = 'account-provider-badge';
+      badge.textContent = api.label || api.provider_id;
+      top.appendChild(badge);
+      if (api.pricing_label) {
+        const priceBadge = document.createElement('span');
+        const pTier = ['free', 'freemium', 'paid', 'custom'].includes(api.pricing) ? api.pricing : 'custom';
+        priceBadge.className = `pricing-badge is-${pTier}`;
+        priceBadge.textContent = api.pricing_label;
+        top.appendChild(priceBadge);
+      }
+      if (api.custom_label) {
+        const nameEl = document.createElement('span');
+        nameEl.className = 'account-display-name';
+        nameEl.textContent = api.custom_label;
+        top.appendChild(nameEl);
+      }
+      if (api.masked) {
+        const keyEl = document.createElement('span');
+        keyEl.className = 'api-entry-key';
+        keyEl.textContent = api.masked;
+        top.appendChild(keyEl);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'account-card-meta';
+      const modelsTxt = Array.isArray(api.models) && api.models.length > 0 ? ` · ${api.models.slice(0, 3).join(', ')}` : '';
+      meta.textContent = `${api.base_url || api.env_key}${modelsTxt}`;
+
+      main.append(top, meta);
+
+      const btns = document.createElement('div');
+      btns.className = 'provider-account-btns';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn btn-secondary btn-xs';
+      editBtn.textContent = 'Szerkesztés';
+      editBtn.addEventListener('click', () => openAddApiModal(api));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger btn-xs';
+      delBtn.textContent = 'Törlés';
+      delBtn.addEventListener('click', () => deleteApiProvider(api));
+
+      btns.append(editBtn, delBtn);
+      headRow.append(main, btns);
+      card.append(headRow, buildUsageMetersBlock(usageMap[api.entry_id] || null, settingsState.usageLoading));
+      els.apiEntriesList.appendChild(card);
+    }
+  }
+
+  function updateAddAccountModeOptions(providerId) {
+    if (!els.newAccountMode) return;
+    const providers = (settingsState.data && settingsState.data.oauth_providers) || [];
+    const spec = providers.find((p) => p.id === providerId);
+    const modes = spec && Array.isArray(spec.modes) ? spec.modes : ['browser'];
+    const labels = {
+      browser: 'Böngésző megnyitása',
+      no_browser: 'Inkognitó / Link másolása (ajánlott több fiókhoz)',
+      device: 'Device Code (ajánlott több Codex fiókhoz)',
+    };
+    els.newAccountMode.replaceChildren();
+    for (const m of modes) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = labels[m] || m;
+      els.newAccountMode.appendChild(opt);
+    }
+    const existingCount = spec && Array.isArray(spec.accounts) ? spec.accounts.length : 0;
+    if (modes.includes('device')) {
+      els.newAccountMode.value = 'device';
+    } else if (existingCount > 0 && modes.includes('no_browser')) {
+      els.newAccountMode.value = 'no_browser';
+    } else {
+      els.newAccountMode.value = modes[0];
+    }
+  }
+
+  function renderAddAccountProviderGrid() {
+    if (!els.addAccountProviderGrid) return;
+    const providers = (settingsState.data && settingsState.data.oauth_providers) || [];
+    els.addAccountProviderGrid.replaceChildren();
+    for (const p of providers) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = `provider-pick-tile${settingsState.selectedOAuthProvider === p.id ? ' selected' : ''}`;
+      const nm = document.createElement('span');
+      nm.className = 'provider-pick-name';
+      nm.textContent = p.short_label || p.label || p.id;
+      const sub = document.createElement('span');
+      sub.className = 'provider-pick-sub';
+      const cnt = Array.isArray(p.accounts) ? p.accounts.length : 0;
+      sub.textContent = cnt > 0 ? `${cnt} aktív fiók` : 'OAuth belépés';
+      tile.append(nm, sub);
+      tile.addEventListener('click', () => {
+        settingsState.selectedOAuthProvider = p.id;
+        for (const el of els.addAccountProviderGrid.querySelectorAll('.provider-pick-tile')) {
+          el.classList.remove('selected');
+        }
+        tile.classList.add('selected');
+        updateAddAccountModeOptions(p.id);
+      });
+      els.addAccountProviderGrid.appendChild(tile);
+    }
+  }
+
+  function openAddAccountModal() {
+    if (!els.addAccountModal) return;
+    if (els.newAccountName) els.newAccountName.value = '';
+    renderAddAccountProviderGrid();
+    updateAddAccountModeOptions(settingsState.selectedOAuthProvider);
+    els.addAccountModal.classList.remove('hidden');
+    if (els.newAccountName) els.newAccountName.focus();
+  }
+
+  function closeAddAccountModal() {
+    if (els.addAccountModal) els.addAccountModal.classList.add('hidden');
+  }
+
+  function updateAddApiExtraFields() {
+    if (!els.newApiProvider || !els.newApiExtraFields) return;
+    const catalog = (settingsState.data && settingsState.data.api_catalog) || [];
+    const spec = catalog.find((p) => p.id === els.newApiProvider.value);
+    const needsUrl = Boolean(spec && spec.needs_url);
+    const needsModels = Boolean(spec && spec.needs_models);
+    els.newApiExtraFields.classList.toggle('hidden', !needsUrl && !needsModels);
+    if (els.newApiModelsWrap) {
+      els.newApiModelsWrap.classList.toggle('hidden', !needsModels);
+    }
+    if (els.newApiKey) {
+      els.newApiKey.placeholder = settingsState.editingApiEntryId
+        ? 'Hagyd üresen, ha változatlan marad...'
+        : 'Illeszd be az API kulcsot...';
+    }
+  }
+
+  function openAddApiModal(editEntry = null) {
+    if (!els.addApiModal || !els.newApiProvider) return;
+    const catalog = (settingsState.data && settingsState.data.api_catalog) || [];
+    els.newApiProvider.replaceChildren();
+    for (const p of catalog) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.pricing_label ? `${p.label} [${p.pricing_label}]` : p.label;
+      els.newApiProvider.appendChild(opt);
+    }
+
+    if (editEntry) {
+      settingsState.editingApiEntryId = editEntry.entry_id || '';
+      if (els.addApiTitle) els.addApiTitle.textContent = `API szerkesztése — ${editEntry.label}`;
+      els.newApiProvider.value = editEntry.provider_id || catalog[0]?.id || '';
+      els.newApiProvider.disabled = true;
+      if (els.newApiLabel) els.newApiLabel.value = editEntry.custom_label || '';
+      if (els.newApiKey) {
+        els.newApiKey.value = '';
+        els.newApiKey.type = 'password';
+      }
+      if (els.newApiUrl) els.newApiUrl.value = editEntry.base_url || '';
+      if (els.newApiModels) els.newApiModels.value = Array.isArray(editEntry.models) ? editEntry.models.join(', ') : '';
+      if (els.btnSubmitAddApi) els.btnSubmitAddApi.textContent = 'Mentés';
+    } else {
+      settingsState.editingApiEntryId = '';
+      if (els.addApiTitle) els.addApiTitle.textContent = 'API szolgáltató hozzáadása';
+      els.newApiProvider.disabled = false;
+      els.newApiProvider.value = catalog.find((p) => p.id === 'deepseek')?.id || catalog[0]?.id || '';
+      if (els.newApiLabel) els.newApiLabel.value = '';
+      if (els.newApiKey) {
+        els.newApiKey.value = '';
+        els.newApiKey.type = 'password';
+      }
+      if (els.newApiUrl) els.newApiUrl.value = '';
+      if (els.newApiModels) els.newApiModels.value = '';
+      if (els.btnSubmitAddApi) els.btnSubmitAddApi.textContent = 'Hozzáadás';
+    }
+    if (els.btnToggleNewApiKey) els.btnToggleNewApiKey.textContent = 'Mutat';
+    updateAddApiExtraFields();
+    els.addApiModal.classList.remove('hidden');
+  }
+
+  function closeAddApiModal() {
+    if (els.addApiModal) els.addApiModal.classList.add('hidden');
+    settingsState.editingApiEntryId = '';
+  }
+
+  function applySettingsPayload(payload) {
+    if (!payload) return;
+    settingsState.data = payload;
+    const flatAccounts = Array.isArray(payload.accounts)
+      ? payload.accounts
+      : (payload.oauth_providers || []).flatMap((p) => p.accounts || []);
+    renderConnectedAccounts(flatAccounts);
+    renderConfiguredApis(payload.configured_apis || []);
+    renderLiveModelsStrip(payload.live_cliproxy_models || []);
+    renderOAuthJobBanner(payload.oauth_job || null);
+    renderClaudeAppMode(payload.claude_app_mode || null);
+
+    const job = payload.oauth_job;
+    if (job && (job.status === 'starting' || job.status === 'waiting')) {
+      startOAuthPolling();
+    } else {
+      stopOAuthPolling();
+    }
+  }
+
+  async function loadSettingsProviders() {
+    try {
+      const payload = await apiFetch('/api/settings/providers');
+      applySettingsPayload(payload);
+    } catch (err) {
+      showToast(`Beállítások betöltése sikertelen: ${err.message}`, 'error');
+    }
+  }
+
+  async function pollOAuthStatus() {
+    if (!settingsState.open) {
+      stopOAuthPolling();
+      return;
+    }
+    try {
+      const payload = await apiFetch('/api/settings/oauth/status');
+      const job = payload.oauth_job || null;
+      renderOAuthJobBanner(job);
+      renderLiveModelsStrip(payload.live_cliproxy_models || []);
+      const jobKey = job ? `${job.job_id}:${job.status}` : '';
+      if (job && (job.status === 'success' || job.status === 'error' || job.status === 'cancelled')) {
+        stopOAuthPolling();
+        if (jobKey && jobKey !== settingsState.lastJobKey) {
+          settingsState.lastJobKey = jobKey;
+          if (job.status === 'success') {
+            showToast(`Sikeres OAuth belépés: ${job.account_name || job.provider_label || job.provider}`, 'success');
+          } else if (job.status === 'error') {
+            showToast(`OAuth hiba: ${job.error || 'Ismeretlen hiba'}`, 'error');
+          }
+          await loadSettingsProviders();
+          refreshPool({ silent: true });
+        }
+      }
+    } catch {
+      // ignore transient poll errors
+    }
+  }
+
+  async function startOAuthLogin(provider, mode, accountName = '') {
+    try {
+      const res = await apiFetch('/api/settings/oauth/start', {
+        method: 'POST',
+        body: JSON.stringify({ provider, mode, account_name: accountName }),
+      });
+      settingsState.lastJobKey = '';
+      renderOAuthJobBanner(res.oauth_job);
+      startOAuthPolling();
+      if (res.oauth_job && res.oauth_job.auth_url) {
+        showToast(
+          mode === 'no_browser'
+            ? 'Link elkészült! Másold be egy Inkognitó ablakba.'
+            : 'Hitelesítési oldal elindítva.',
+          'info',
+          3200
+        );
+      }
+    } catch (err) {
+      showToast(`OAuth indítási hiba: ${err.message}`, 'error');
+    }
+  }
+
+  async function submitAddAccount(e) {
+    e.preventDefault();
+    const provider = settingsState.selectedOAuthProvider || 'claude';
+    const mode = els.newAccountMode ? els.newAccountMode.value : 'browser';
+    const name = els.newAccountName ? els.newAccountName.value.trim() : '';
+    closeAddAccountModal();
+    await startOAuthLogin(provider, mode, name);
+  }
+
+  async function cancelOAuthLogin() {
+    try {
+      const res = await apiFetch('/api/settings/oauth/cancel', { method: 'POST', body: '{}' });
+      stopOAuthPolling();
+      renderOAuthJobBanner(res.oauth_job);
+      showToast('OAuth bejelentkezés megszakítva.', 'info');
+    } catch (err) {
+      showToast(`Megszakítás sikertelen: ${err.message}`, 'error');
+    }
+  }
+
+  async function renameOAuthAccount(acc) {
+    const next = window.prompt('Add meg a fiók új elnevezését:', acc.custom_name || acc.display_name || '');
+    if (next === null) return;
+    try {
+      const payload = await apiFetch('/api/settings/oauth/rename', {
+        method: 'POST',
+        body: JSON.stringify({ filename: acc.filename, name: next.trim() }),
+      });
+      applySettingsPayload(payload);
+      showToast('Fiók átnevezve.', 'success');
+    } catch (err) {
+      showToast(`Átnevezés sikertelen: ${err.message}`, 'error');
+    }
+  }
+
+  async function deleteOAuthAccount(filename, label, opts = {}) {
+    const skipConfirm = Boolean(opts.skipConfirm);
+    if (!skipConfirm) {
+      const ok = window.confirm(`Biztosan kijelentkezel és leválasztod ezt a fiókot?\n\n${label || filename}`);
+      if (!ok) return false;
+    }
+    try {
+      const payload = await apiFetch('/api/settings/oauth/delete', {
+        method: 'POST',
+        body: JSON.stringify({ filename }),
+      });
+      applySettingsPayload(payload);
+      refreshPool({ silent: true });
+      if (!opts.silentToast) {
+        showToast(`Fiók leválasztva: ${label || filename}`, 'success');
+      }
+      return true;
+    } catch (err) {
+      showToast(`Leválasztás sikertelen: ${err.message}`, 'error');
+      return false;
+    }
+  }
+
+  async function switchOAuthAccount(filename, provider, mode, customName = '') {
+    const removed = await deleteOAuthAccount(filename, customName || filename, { skipConfirm: false, silentToast: true });
+    if (!removed) return;
+    showToast('Fiók leválasztva — új belépés indítása...', 'info', 2200);
+    await startOAuthLogin(provider, mode, customName);
+  }
+
+  async function submitAddApi(e) {
+    e.preventDefault();
+    if (settingsState.saving) return;
+    const providerId = els.newApiProvider ? els.newApiProvider.value : '';
+    const apiKey = els.newApiKey ? els.newApiKey.value.trim() : '';
+    const label = els.newApiLabel ? els.newApiLabel.value.trim() : '';
+    const baseUrl = els.newApiUrl ? els.newApiUrl.value.trim() : '';
+    const models = els.newApiModels ? els.newApiModels.value.trim() : '';
+    const entryId = settingsState.editingApiEntryId || '';
+
+    settingsState.saving = true;
+    if (els.btnSubmitAddApi) els.btnSubmitAddApi.disabled = true;
+    try {
+      const payload = await apiFetch('/api/settings/api-providers/add', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider_id: providerId,
+          api_key: apiKey,
+          label,
+          base_url: baseUrl,
+          models,
+          entry_id: entryId,
+        }),
+      });
+      closeAddApiModal();
+      applySettingsPayload(payload);
+      refreshPool({ silent: true });
+      showToast('API szolgáltató mentve és CCR szinkronizálva.', 'success');
+    } catch (err) {
+      showToast(`Mentés sikertelen: ${err.message}`, 'error');
+    } finally {
+      settingsState.saving = false;
+      if (els.btnSubmitAddApi) els.btnSubmitAddApi.disabled = false;
+    }
+  }
+
+  async function deleteApiProvider(api) {
+    const ok = window.confirm(`Biztosan törlöd ezt az API szolgáltatót?\n\n${api.custom_label || api.label}`);
+    if (!ok) return;
+    try {
+      const payload = await apiFetch('/api/settings/api-providers/delete', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider_id: api.provider_id,
+          entry_id: api.entry_id,
+        }),
+      });
+      applySettingsPayload(payload);
+      refreshPool({ silent: true });
+      showToast(`API szolgáltató törölve: ${api.custom_label || api.label}`, 'success');
+    } catch (err) {
+      showToast(`Törlés sikertelen: ${err.message}`, 'error');
+    }
+  }
+
+  async function syncCcrFromSettings() {
+    if (settingsState.syncing) return;
+    settingsState.syncing = true;
+    if (els.btnSettingsSync) {
+      els.btnSettingsSync.disabled = true;
+      els.btnSettingsSync.textContent = 'Szinkronizálás...';
+    }
+    try {
+      const payload = await apiFetch('/api/settings/sync', { method: 'POST', body: '{}' });
+      applySettingsPayload(payload);
+      refreshPool({ silent: true });
+      showToast(
+        payload.sync && payload.sync.ccr_restarted
+          ? 'CCR szinkronizálva és újraindítva.'
+          : 'CCR konfiguráció szinkronizálva.',
+        'success'
+      );
+    } catch (err) {
+      showToast(`Szinkronizálás sikertelen: ${err.message}`, 'error');
+    } finally {
+      settingsState.syncing = false;
+      if (els.btnSettingsSync) {
+        els.btnSettingsSync.disabled = false;
+        els.btnSettingsSync.textContent = 'CCR Szinkronizálás';
+      }
+    }
+  }
+
   /* -------------------- Event Wiring -------------------- */
 
   function bindEvents() {
-    // Tabs
+    // Primary 2-tab switcher
     for (const btn of els.tabBtns) {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     }
+
+    // Center Stage 3-way visual mode switcher
+    for (const btn of els.modeBtns) {
+      btn.addEventListener('click', () => setVisualMode(btn.dataset.visualMode, { persist: true }));
+    }
+
+    // Claw3D overlay & toolbar controls
+    if (els.btnClaw3dStart) {
+      els.btnClaw3dStart.addEventListener('click', () => startClaw3d(true));
+    }
+    if (els.btnClaw3dSwitch2d) {
+      els.btnClaw3dSwitch2d.addEventListener('click', () => setVisualMode('office2d', { persist: true }));
+    }
+    if (els.btnClaw3dReload) {
+      els.btnClaw3dReload.addEventListener('click', reloadClaw3d);
+    }
+    if (els.iframeClaw3d) {
+      els.iframeClaw3d.addEventListener('load', () => {
+        if (state.claw3dLoaded && state.selectedAgentId) {
+          postFocusAgentToClaw3d(state.selectedAgentId);
+        }
+      });
+    }
+
+    // Two-way postMessage sync with embedded Claw3D 3D Office
+    window.addEventListener('message', (e) => {
+      if (!e || !e.data || typeof e.data !== 'object') return;
+      if (e.data.type !== 'mc:select_agent' || !e.data.agentId) return;
+      const fromIframe = els.iframeClaw3d && e.source === els.iframeClaw3d.contentWindow;
+      const originMatches = !e.origin
+        || e.origin === state.claw3dOrigin
+        || e.origin === `http://127.0.0.1:${state.claw3dPort}`
+        || e.origin === `http://localhost:${state.claw3dPort}`;
+      if (!fromIframe && !originMatches) return;
+      selectAgent(String(e.data.agentId), { fromClaw3d: true });
+    });
 
     // Dock sub-tabs
     for (const btn of els.dockTabs) {
@@ -1580,13 +3536,16 @@
       setProjectPath(els.projectInput.value);
     });
 
-    // Demo controls
+    // Demo & Session controls
     els.btnDemoStart.addEventListener('click', startDemo);
     els.btnEmptyDemo.addEventListener('click', startDemo);
     els.btnDemoStop.addEventListener('click', stopDemo);
+    if (els.btnClearSession) {
+      els.btnClearSession.addEventListener('click', clearSession);
+    }
 
     // Refresh buttons
-    els.btnRefreshPool.addEventListener('click', refreshPool);
+    els.btnRefreshPool.addEventListener('click', () => refreshPool());
     els.btnRefreshWorktrees.addEventListener('click', refreshWorktrees);
 
     // Modal controls
@@ -1600,13 +3559,35 @@
     });
     els.agentForm.addEventListener('submit', submitNewAgent);
 
-    // Embed reload buttons
+    // Designer toolbar controls & Team Preset dropdown
     els.btnDesignerReload.addEventListener('click', () => {
       els.iframeDesigner.setAttribute('src', `/designer?t=${Date.now()}`);
     });
-    els.btnOfficeReload.addEventListener('click', () => {
-      els.iframeOffice.setAttribute('src', `/office?t=${Date.now()}`);
+    if (els.btnDeployTeamToggle) {
+      els.btnDeployTeamToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleTeamPresetMenu();
+      });
+    }
+    document.addEventListener('click', (e) => {
+      if (els.teamPresetDropdown && !els.teamPresetDropdown.contains(e.target)) {
+        toggleTeamPresetMenu(false);
+      }
     });
+
+    // Docked Quick Prompt Bar (Office 3D & Office 2D modes)
+    if (els.quickPromptForm) {
+      els.quickPromptForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.selectedAgentId) return;
+        const text = els.quickPromptInput.value.trim();
+        if (!text) return;
+        const ok = await sendPrompt(state.selectedAgentId, text);
+        if (ok) {
+          els.quickPromptInput.value = '';
+        }
+      });
+    }
 
     // Right panel chat composer
     els.chatInput.addEventListener('input', () => {
@@ -1633,17 +3614,148 @@
       }
     });
 
-    // Keyboard shortcuts
+    // Settings Modal controls
+    if (els.btnOpenSettings) {
+      els.btnOpenSettings.addEventListener('click', () => openSettingsModal('oauth'));
+    }
+    if (els.btnPoolSettings) {
+      els.btnPoolSettings.addEventListener('click', () => openSettingsModal('oauth'));
+    }
+    if (els.btnCloseSettings) {
+      els.btnCloseSettings.addEventListener('click', closeSettingsModal);
+    }
+    if (els.btnCloseSettingsFooter) {
+      els.btnCloseSettingsFooter.addEventListener('click', closeSettingsModal);
+    }
+    if (els.settingsModal) {
+      els.settingsModal.addEventListener('click', (e) => {
+        if (e.target === els.settingsModal) closeSettingsModal();
+      });
+    }
+    for (const btn of els.settingsTabs) {
+      btn.addEventListener('click', () => switchSettingsTab(btn.dataset.settingsTab));
+    }
+    if (els.btnOAuthCancel) {
+      els.btnOAuthCancel.addEventListener('click', cancelOAuthLogin);
+    }
+    if (els.btnCopyDeviceCode) {
+      els.btnCopyDeviceCode.addEventListener('click', () => {
+        copyText(els.oauthDeviceCode.textContent, 'Device Code vágólapra másolva.');
+      });
+    }
+    if (els.btnCopyAuthUrl) {
+      els.btnCopyAuthUrl.addEventListener('click', () => {
+        copyText(els.oauthAuthLink.href, 'Link másolva! Illeszd be egy Inkognitó ablakba.');
+      });
+    }
+    if (els.btnOpenAddAccount) {
+      els.btnOpenAddAccount.addEventListener('click', openAddAccountModal);
+    }
+    if (els.btnCloseAddAccount) {
+      els.btnCloseAddAccount.addEventListener('click', closeAddAccountModal);
+    }
+    if (els.btnCancelAddAccount) {
+      els.btnCancelAddAccount.addEventListener('click', closeAddAccountModal);
+    }
+    if (els.addAccountModal) {
+      els.addAccountModal.addEventListener('click', (e) => {
+        if (e.target === els.addAccountModal) closeAddAccountModal();
+      });
+    }
+    if (els.addAccountForm) {
+      els.addAccountForm.addEventListener('submit', submitAddAccount);
+    }
+    if (els.btnOpenAddApi) {
+      els.btnOpenAddApi.addEventListener('click', () => openAddApiModal(null));
+    }
+    if (els.btnCloseAddApi) {
+      els.btnCloseAddApi.addEventListener('click', closeAddApiModal);
+    }
+    if (els.btnCancelAddApi) {
+      els.btnCancelAddApi.addEventListener('click', closeAddApiModal);
+    }
+    if (els.addApiModal) {
+      els.addApiModal.addEventListener('click', (e) => {
+        if (e.target === els.addApiModal) closeAddApiModal();
+      });
+    }
+    if (els.newApiProvider) {
+      els.newApiProvider.addEventListener('change', updateAddApiExtraFields);
+    }
+    if (els.btnToggleNewApiKey && els.newApiKey) {
+      els.btnToggleNewApiKey.addEventListener('click', () => {
+        const showing = els.newApiKey.type === 'text';
+        els.newApiKey.type = showing ? 'password' : 'text';
+        els.btnToggleNewApiKey.textContent = showing ? 'Mutat' : 'Elrejt';
+      });
+    }
+    if (els.addApiForm) {
+      els.addApiForm.addEventListener('submit', submitAddApi);
+    }
+    if (els.btnRefreshUsage) {
+      els.btnRefreshUsage.addEventListener('click', () => loadSettingsUsage(true));
+    }
+    if (els.btnSettingsSync) {
+      els.btnSettingsSync.addEventListener('click', syncCcrFromSettings);
+    }
+    if (els.btnClaudeModeNative) {
+      els.btnClaudeModeNative.addEventListener('click', () => switchClaudeAppMode('native'));
+    }
+    if (els.btnClaudeModeCcr) {
+      els.btnClaudeModeCcr.addEventListener('click', () => switchClaudeAppMode('ccr_3p'));
+    }
+    if (els.settingsRoutingForm) {
+      els.settingsRoutingForm.addEventListener('submit', saveGlobalRouting);
+    }
+    if (els.btnCloseAgentModel) {
+      els.btnCloseAgentModel.addEventListener('click', closeAgentModelModal);
+    }
+    if (els.btnCancelAgentModel) {
+      els.btnCancelAgentModel.addEventListener('click', closeAgentModelModal);
+    }
+    if (els.agentModelModal) {
+      els.agentModelModal.addEventListener('click', (e) => {
+        if (e.target === els.agentModelModal) closeAgentModelModal();
+      });
+    }
+    if (els.agentModelForm) {
+      els.agentModelForm.addEventListener('submit', submitAgentModelConfig);
+    }
+
+    // Keyboard shortcuts: Ctrl+1/2 (tabs), Alt+1/2/3 (visual modes), Esc (close overlays)
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !els.agentModal.classList.contains('hidden')) {
-        closeNewAgentModal();
+      if (e.key === 'Escape') {
+        if (els.agentModelModal && !els.agentModelModal.classList.contains('hidden')) {
+          closeAgentModelModal();
+          return;
+        }
+        if (els.addAccountModal && !els.addAccountModal.classList.contains('hidden')) {
+          closeAddAccountModal();
+          return;
+        }
+        if (els.addApiModal && !els.addApiModal.classList.contains('hidden')) {
+          closeAddApiModal();
+          return;
+        }
+        if (!els.agentModal.classList.contains('hidden')) closeNewAgentModal();
+        if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) closeSettingsModal();
+        toggleTeamPresetMenu(false);
+        return;
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
-        const tag = (document.activeElement && document.activeElement.tagName) || '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const tag = (document.activeElement && document.activeElement.tagName) || '';
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === '1') { e.preventDefault(); switchTab('mission'); setVisualMode('normal', { persist: true }); }
+        if (e.key === '2') { e.preventDefault(); switchTab('mission'); setVisualMode('office3d', { persist: true }); }
+        if (e.key === '3') { e.preventDefault(); switchTab('mission'); setVisualMode('office2d', { persist: true }); }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !typing) {
         if (e.key === '1') { e.preventDefault(); switchTab('mission'); }
         if (e.key === '2') { e.preventDefault(); switchTab('designer'); }
-        if (e.key === '3') { e.preventDefault(); switchTab('office'); }
       }
     });
 
@@ -1659,8 +3771,10 @@
   /* -------------------- Bootstrap -------------------- */
 
   async function init() {
+    renderTeamPresetMenu();
     bindEvents();
-    renderPool();
+    mountOffice2DIfReady();
+    setVisualMode(state.visualMode, { persist: false, syncLocalStorage: false });
     renderAll();
 
     try {
@@ -1671,6 +3785,9 @@
     }
 
     connectSse();
+    window.setTimeout(() => refreshPool({ silent: true }), 2500);
+    window.setTimeout(() => refreshPool({ silent: true }), 6000);
+    window.setInterval(() => refreshPool({ silent: true }), 15000);
   }
 
   if (document.readyState === 'loading') {
