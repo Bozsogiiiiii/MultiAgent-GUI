@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated verification suite for Claude Mission Control.
+"""Automated verification suite for Agentorium.
 
 Covers:
   1. Static & config file existence, JSON/YAML/Python/PowerShell/JS syntax checks.
@@ -190,7 +190,7 @@ class TestStaticAndConfigs(unittest.TestCase):
             "static/office.js",
             "scripts/install-hooks.ps1",
             "scripts/sync-ccr-config.py",
-            # Phase 4 — Unified Mission Control + Native 3D/2D Offices
+            # Phase 4 — Unified Agentorium + Native 3D/2D Offices
             "static/office3d.js",
             "static/office2d_embed.js",
             "static/vendor/three/three.module.js",
@@ -382,7 +382,7 @@ class TestMissionControlIntegration(unittest.TestCase):
 
     def test_01_static_and_html_routes(self) -> None:
         routes = [
-            ("/", "text/html", "Claude Mission Control"),
+            ("/", "text/html", "Agentorium"),
             ("/static/styles.css", "text/css", "--"),
             ("/static/app.js", "javascript", "EventSource"),
             ("/static/office3d.js", "javascript", "MissionOffice3D"),
@@ -462,7 +462,7 @@ class TestMissionControlIntegration(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(health.get("ok"))
         self.assertEqual(health.get("status"), "ok")
-        self.assertEqual(health.get("service"), "claude-mission-control")
+        self.assertEqual(health.get("service"), "agentorium")
         self.assertIsInstance(health.get("agents"), int)
 
         st, rt_state = _http_json(f"{self.base_url}/state")

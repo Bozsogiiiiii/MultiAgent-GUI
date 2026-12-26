@@ -647,7 +647,7 @@ html, body {
   animation: spin 0.7s linear infinite;
 }
 
-/* Main Mission Control Grid */
+/* Main Agentorium Grid */
 .mission-grid {
   flex: 1 1 auto;
   min-height: 0;

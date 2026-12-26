@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync Mission Control env vars and configs/ccr-config.json into CCR v3.1.6 SQLite."""
+"""Sync Agentorium env vars and configs/ccr-config.json into CCR v3.1.6 SQLite."""
 
 from __future__ import annotations
 
@@ -201,7 +201,7 @@ def main() -> int:
                     entry["models"] = live_models
         providers.append(entry)
 
-    # Append extra/custom API providers managed via Mission Control Settings UI
+    # Append extra/custom API providers managed via Agentorium Settings UI
     custom_providers_path = REPO_ROOT / "data" / "custom_api_providers.json"
     if custom_providers_path.is_file():
         existing_names = {str(p.get("name", "")).strip() for p in providers}

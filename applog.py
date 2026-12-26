@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """File logging with secret redaction (Python 3.12 stdlib only).
 
-Everything goes to ``logs/mission-control.log`` (rotated by size). Text is
+Everything goes to ``logs/agentorium.log`` (rotated by size). Text is
 redacted before it reaches the disk, because log lines can end up in reports.
 """
 
@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 LOG_DIR = Path(__file__).resolve().parent / "logs"
-LOG_FILE = LOG_DIR / "mission-control.log"
+LOG_FILE = LOG_DIR / "agentorium.log"
 MAX_BYTES = 3 * 1024 * 1024
 KEEP_FILES = 5
 

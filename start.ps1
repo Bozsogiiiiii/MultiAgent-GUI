@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    One-command launcher for Claude Mission Control (Windows 11).
+    One-command launcher for Agentorium (Windows 11).
 
 .PARAMETER InstallHooks
     Merge configs\claude-hooks.json into ~/.claude/settings.json before starting.
@@ -15,7 +15,7 @@
     Skip starting the Claw3D gateway bridge (port 18789) and Claw3D 3D Office server (port 3000).
 
 .PARAMETER Port
-    Port for the Mission Control server (default: 8787).
+    Port for the Agentorium server (default: 8787).
 #>
 [CmdletBinding()]
 param(
@@ -235,11 +235,11 @@ try {
         }
     }
 
-    # 4. Mission Control Orchestrator / Unified UI (server.py)
+    # 4. Agentorium Orchestrator / Unified UI (server.py)
     $url = "http://127.0.0.1:$Port"
     Write-Host ""
     Write-Host "========================================" -ForegroundColor Cyan
-    Write-Host "  Claude Mission Control" -ForegroundColor Cyan
+    Write-Host "  Agentorium" -ForegroundColor Cyan
     Write-Host "========================================" -ForegroundColor Cyan
     Write-Host ("  Unified UI    : {0}  (Normal | Office 3D | Office 2D | /designer/)" -f $url) -ForegroundColor Green
     Write-Host ("  Orchestrator  : python server.py (port {0})" -f $Port) -ForegroundColor Green

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Code Hook Bridge for Claude Mission Control (Python 3.12 stdlib only).
+"""Claude Code Hook Bridge for Agentorium (Python 3.12 stdlib only).
 
 Reads a Claude Code hook event JSON payload from stdin, posts it to the local
-Mission Control server (default http://127.0.0.1:8787), and for
+Agentorium server (default http://127.0.0.1:8787), and for
 PermissionRequest events long-polls until the user clicks Approve or Deny in
 the UI. Always exits 0 on server offline / timeout so Claude Code falls back
 to its normal terminal behavior without interruption.
@@ -79,7 +79,7 @@ def _http_get_json(url: str, timeout: float) -> dict[str, Any] | None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Claude Mission Control hook bridge")
+    parser = argparse.ArgumentParser(description="Agentorium hook bridge")
     parser.add_argument("--event", default="", help="Optional hook_event_name override")
     parser.add_argument(
         "--timeout",
@@ -122,9 +122,9 @@ def main() -> int:
                 reason = str(wait_resp.get("reason") or "").strip()
                 if decision in ("allow", "deny"):
                     default_msg = (
-                        "Approved via Claude Mission Control."
+                        "Approved via Agentorium."
                         if decision == "allow"
-                        else "Denied via Claude Mission Control."
+                        else "Denied via Agentorium."
                     )
                     output = {
                         "hookSpecificOutput": {

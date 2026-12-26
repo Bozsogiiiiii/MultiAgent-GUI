@@ -522,7 +522,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       if (!whiteboardRef.ctx) return;
       const counts = getCounts();
       const projName =
-        String(state.projectDir || 'Mission Control')
+        String(state.projectDir || 'Agentorium')
           .replace(/\\/g, '/')
           .split('/')
           .filter(Boolean)

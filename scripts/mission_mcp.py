@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Mission Control — Stdio MCP Server (Python 3.12 stdlib only).
+"""Agentorium — Stdio MCP Server (Python 3.12 stdlib only).
 
-Exposes live Mission Control GUI agent coordination tools to every Claude Code
-agent spawned inside Mission Control, enabling full awareness of sibling agents,
+Exposes live Agentorium GUI agent coordination tools to every Claude Code
+agent spawned inside Agentorium, enabling full awareness of sibling agents,
 live team/harness creation, model selection, configuration, and delegation.
 
 Reads newline-delimited JSON-RPC 2.0 from sys.stdin.buffer and writes responses
@@ -62,14 +62,14 @@ def _http_json(
             pass
         return False, {"ok": False, "error": f"HTTP {exc.code}: {body or exc.reason}"}
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
-        return False, {"ok": False, "error": f"Mission Control request failed: {exc}"}
+        return False, {"ok": False, "error": f"Agentorium request failed: {exc}"}
 
 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_agents",
         "description": (
-            "List every agent currently visible in the Claude Mission Control GUI, "
+            "List every agent currently visible in the Agentorium GUI, "
             "including id, name, role, parent_id, status, model, provider, configured "
             "routes/fallbacks, worktree, and latest agent message snippet."
         ),
@@ -83,7 +83,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "read_agent_messages",
         "description": (
             "Read recent chat messages (user, agent, tool, system) from another agent "
-            "in the Mission Control GUI."
+            "in the Agentorium GUI."
         ),
         "inputSchema": {
             "type": "object",
@@ -104,7 +104,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "spawn_agent",
         "description": (
-            "Create a new agent card directly inside the Mission Control GUI (visible "
+            "Create a new agent card directly inside the Agentorium GUI (visible "
             "in the agent hierarchy tree). Optionally send it an initial prompt right away."
         ),
         "inputSchema": {
@@ -142,7 +142,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "deploy_team",
         "description": (
             "Deploy an entire multi-agent team / subagent harness directly into the "
-            "Mission Control GUI in one call."
+            "Agentorium GUI in one call."
         ),
         "inputSchema": {
             "type": "object",
@@ -174,7 +174,7 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "send_message_to_agent",
         "description": (
-            "Send a prompt/task to another agent in the Mission Control GUI and optionally "
+            "Send a prompt/task to another agent in the Agentorium GUI and optionally "
             "wait for its reply. Cannot send a message to yourself."
         ),
         "inputSchema": {

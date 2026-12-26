@@ -1,6 +1,6 @@
-# Claude Mission Control — Technikai dokumentáció
+# Agentorium — Technikai dokumentáció
 
-Ez a dokumentum a **Claude Mission Control (Multi-AgentUI)** belső architektúráját, technológiai stackjét, megoldási mintáit, fő moduljait és Windows-specifikus buktatóit írja le. A felhasználói és üzemeltetési kézikönyv a [DOCUMENTATION.md](./DOCUMENTATION.md) fájlban, a projekt jelenlegi állapota a [PROGRESS.md](./PROGRESS.md)-ben, a következő lépések pedig a [PLAN.md](./PLAN.md)-ben találhatók.
+Ez a dokumentum az **Agentorium (Multi-AgentUI)** belső architektúráját, technológiai stackjét, megoldási mintáit, fő moduljait és Windows-specifikus buktatóit írja le. A felhasználói és üzemeltetési kézikönyv a [DOCUMENTATION.md](./DOCUMENTATION.md) fájlban, a projekt jelenlegi állapota a [PROGRESS.md](./PROGRESS.md)-ben, a következő lépések pedig a [PLAN.md](./PLAN.md)-ben találhatók.
 
 ---
 
@@ -9,10 +9,10 @@ Ez a dokumentum a **Claude Mission Control (Multi-AgentUI)** belső architektúr
 | Réteg | Technológia | Megjegyzés |
 |---|---|---|
 | **Backend HTTP + Orchestrator** | Python 3.12+ (kizárólag stdlib) | `http.server.ThreadingHTTPServer`, `sqlite3`, `subprocess`, `threading`, `queue`, `concurrent.futures`, SSE. Nincs külső pip függőség a szerverhez. |
-| **Frontend (Mission Control UI)** | Vanilla HTML5 / CSS3 / ES JavaScript | `static/index.html`, `static/styles.css`, `static/app.js`. Dinamikus DOM `document.createElement` / `textContent` alapon (nem bízunk megbízhatatlan `innerHTML`-ben). |
+| **Frontend (Agentorium UI)** | Vanilla HTML5 / CSS3 / ES JavaScript | `static/index.html`, `static/styles.css`, `static/app.js`. Dinamikus DOM `document.createElement` / `textContent` alapon (nem bízunk megbízhatatlan `innerHTML`-ben). |
 | **Office 3D & Office 2D** | Natív Three.js ES module + 2D Canvas | `static/office3d.js`, `static/office2d_embed.js`, `static/office.html`, `static/office.js`. Offline Three.js a `static/vendor/three/` alól. |
 | **Agent Designer** | Beágyazott SPA (`/designer`) | `vendor/agent-architecture` (gitignored). |
-| **Asztali alkalmazás** | `pywebview` + Edge WebView2 + PyInstaller | `desktop_app.py` → `scripts/build-desktop-exe.ps1` → onefile `ClaudeMissionControl.exe` (`--windowed`). |
+| **Asztali alkalmazás** | `pywebview` + Edge WebView2 + PyInstaller | `desktop_app.py` → `scripts/build-desktop-exe.ps1` → onefile `Agentorium.exe` (`--windowed`). |
 | **AI Router (Gateway)** | `@musistudio/claude-code-router` (CCR) `v3.1.6` | Konfiguráció SQLite-ban: `%APPDATA%\claude-code-router\config.sqlite`. Portok: `3456` (gateway), `3457` (core), `3458` (web UI). |
 | **OAuth Multi-Account Proxy** | `bin/cliproxyapi.exe` `v8.1.38` | `configs/cliproxy-config.yaml`, `.auth/cliproxy/*.json`, port `8317`. Per-fiók `prefix`, `request-retry: 6`, `force-model-prefix: false`. |
 | **Agent CLI** | `@anthropic-ai/claude-code` | Natív `claude.exe` a `%APPDATA%\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe` útvonalon. |
@@ -28,7 +28,7 @@ Ez a dokumentum a **Claude Mission Control (Multi-AgentUI)** belső architektúr
 
 ```mermaid
 flowchart LR
-    UI["Böngésző / Edge WebView2 (ClaudeMissionControl.exe)"] -->|"HTTP REST + SSE :8787"| MC["Mission Control (server.py)"]
+    UI["Böngésző / Edge WebView2 (Agentorium.exe)"] -->|"HTTP REST + SSE :8787"| MC["Agentorium (server.py)"]
     MC -->|"claude.exe -p (stream-json)"| CLI["Claude Code CLI"]
     CLI -->|"stdio JSON-RPC 2.0 (UTF-8)"| MCP["mission_mcp.py (MCP)"]
     MCP -->|"REST :8787 (/api/agents, /api/prompt, ...)"| MC
@@ -76,7 +76,7 @@ sequenceDiagram
     participant CLI as Claude Code CLI
     participant Hook as mission_hook.py
     participant MC as server.py
-    participant UI as Mission Control UI
+    participant UI as Agentorium UI
 
     CLI->>Hook: PermissionRequest JSON (stdin UTF-8)
     Hook->>MC: POST /api/hook
@@ -121,7 +121,7 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 | `submit_prompt` | `MissionControlState` | GUI prompt fogadása, `live` / `simulated` mód választása és háttérszál indítása. |
 | `_run_live_claude_prompt` | `MissionControlState` | CCR env beállítása, élő MCP kontextus injektálása, per-agent 3 szintű fallback lánc és per-attempt timeout kezelés. |
 | `_stream_claude_once` | `MissionControlState` | Egyetlen `claude.exe -p --output-format stream-json --verbose` futás streamelése, `API Error:` felismerés, azonnali `break` `result` után. |
-| `_build_mission_context_prompt` | `MissionControlState` | Dinamikus `# Claude Mission Control GUI Context` szöveg + élő agent roster (`<-- YOU` jelöléssel). |
+| `_build_mission_context_prompt` | `MissionControlState` | Dinamikus `# Agentorium GUI Context` szöveg + élő agent roster (`<-- YOU` jelöléssel). |
 | `list_agents_summary` | `MissionControlState` | `GET /api/agents` kompakt roster (`pm` legelöl, utolsó agent válasz részlettel). |
 | `get_agent_messages` | `MissionControlState` | `GET /api/agents/<id>/messages?limit=` utolsó N üzenet lekérése. |
 | `wait_for_agent_reply` | `MissionControlState` | `GET /api/agents/<id>/wait?after_msg_id=&timeout=` várakozás a cél agent befejezésére (`0.25s` polling). |
@@ -142,7 +142,7 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 | `get_claude_app_mode_status`, `set_claude_app_mode` | `server.py` | Rendes Claude Desktop & CLI mód lekérdezése és váltása (`native` ↔ `ccr_3p`). |
 | `_clean_claude_settings_to_native`, `_disable_claude_desktop_3p_files` | `server.py` | CCR átirányítások biztonságos eltávolítása a 8 `mission_hook.py` hook megőrzésével. |
 | `_get_ccr_gateway_api_key` | `server.py` | A helyi `local-gateway` kulcs olvasása `%APPDATA%\claude-code-router\config.sqlite`-ból (logolás/kiszivárogtatás nélkül). |
-| `create_server` | `server.py` | Ezt hívja dinamikusan a `ClaudeMissionControl.exe` (`desktop_app.py`) — **aláírása stabil kell maradjon!** |
+| `create_server` | `server.py` | Ezt hívja dinamikusan az `Agentorium.exe` (`desktop_app.py`) — **aláírása stabil kell maradjon!** |
 
 ---
 
@@ -181,7 +181,7 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 ### 4.6 Claude alkalmazás mód váltó (`native` vs. `ccr_3p`)
 - **Probléma:** A CCR globális átvétele elrejtette a beépített Anthropic Claude modelleket a rendes Claude Desktop / CLI alkalmazásban.
 - **Ok:** A CCR a következő helyeket írta át: `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` (`deploymentMode: "3p"`), `configLibrary\_meta.json` (`appliedId`), `~/.claude/settings.json` (`env`, `apiKeyHelper`), `config.sqlite` (`profile.claudeCode.enabled`). Emellett a `settings.json.ccr-original` csak 6 hookot tartalmazott a 8 helyett.
-- **Megoldás:** `set_claude_app_mode("native" | "ccr_3p")` — `native` módban eltávolítja a 3P/CCR override-okat, szinkronban tartja a `.ccr-original` fájlt mind a 8 `mission_hook.py` hookkal, frissíti a `config.sqlite` `profile.claudeCode.enabled` mezőt, a CCR gateway (`127.0.0.1:3456`) pedig aktív marad a Mission Control számára (`_get_ccr_gateway_api_key()` segítségével).
+- **Megoldás:** `set_claude_app_mode("native" | "ccr_3p")` — `native` módban eltávolítja a 3P/CCR override-okat, szinkronban tartja a `.ccr-original` fájlt mind a 8 `mission_hook.py` hookkal, frissíti a `config.sqlite` `profile.claudeCode.enabled` mezőt, a CCR gateway (`127.0.0.1:3456`) pedig aktív marad az Agentorium számára (`_get_ccr_gateway_api_key()` segítségével).
 - **Érintett fájlok:** `scripts/sync-ccr-config.py`, `server.py`, `static/index.html`, `static/styles.css`, `static/app.js`.
 
 ### 4.7 Magyar ékezetek (UTF-8 mojibake) és duplikált chat buborékok
@@ -203,7 +203,7 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 - **Érintett fájlok:** `scripts/mission_mcp.py`, `hooks/mission_hook.py`, `server.py`.
 
 ### 4.10 Claude Desktop élő session watcher
-- **Probléma:** A Claude Desktopban (pl. Cowork / `Claude-3p`) futó beszélgetések nem jelentek meg a Mission Controlban.
+- **Probléma:** A Claude Desktopban (pl. Cowork / `Claude-3p`) futó beszélgetések nem jelentek meg az Agentoriumban.
 - **Ok:** A Desktop nem a CLI hookjain keresztül dolgozott.
 - **Megoldás:** Háttérszál figyeli a `Claude-3p`, `Local/Claude`, `Roaming/Claude` és MSIX `Packages/Claude_*` `local-agent-mode-sessions` mappákat; a `decode_ccr_model()` visszafejti a hex-kódolt CCR modellneveket; az offsetek a `mission_state.json`-ban tárolódnak.
 - **Érintett fájlok:** `server.py`.
@@ -212,9 +212,9 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 
 ## 5. Windows- és fejlesztésspecifikus buktatók
 
-- **Job object lelövi a gyerekfolyamatokat:** Shell-eszközökből (`run_command`) indított háttérfolyamatok a parancs végén leállnak. Tartós szolgáltatásokat (`ClaudeMissionControl.exe`, `ccr start`) mindig `Invoke-CimMethod -ClassName Win32_Process -MethodName Create` módon indíts.
+- **Job object lelövi a gyerekfolyamatokat:** Shell-eszközökből (`run_command`) indított háttérfolyamatok a parancs végén leállnak. Tartós szolgáltatásokat (`Agentorium.exe`, `ccr start`) mindig `Invoke-CimMethod -ClassName Win32_Process -MethodName Create` módon indíts.
 - **`ccr restart` nem létezik** a CCR `v3.1.6`-ban (`Profile "restart" was not found`). Használj `ccr stop` + `ccr start` párost.
-- **Nincs szükség EXE újrafordításra backend/UI módosításnál:** A `ClaudeMissionControl.exe` induláskor dinamikusan betölti a `server.py`-t és meghívja a `create_server(...)` függvényt. Elég a folyamat újraindítása (újrafordítás csak `desktop_app.py` módosításakor kell).
+- **Nincs szükség EXE újrafordításra backend/UI módosításnál:** Az `Agentorium.exe` induláskor dinamikusan betölti a `server.py`-t és meghívja a `create_server(...)` függvényt. Elég a folyamat újraindítása (újrafordítás csak `desktop_app.py` módosításakor kell).
 - **Tesztek előtt állítsd le az EXE-t:** A `tests/test_mission_control.py` menti és törli a `data/mission_state.json` fájlt teszt közben, majd visszaállítja. Várj, míg a `8787`-es porton nincs `Listen` socket (`TimeWait` nem gond).
 - **PowerShell 5.1 szabályok:** Nincs `&&` / `||` operátor; használj `;` és `$LASTEXITCODE` ellenőrzést. Többsoros Python snippetekhez `@' ... '@ | python -` heredoc ajánlott.
 - **UTF-8 mindenhol:** Minden `subprocess.run`/`Popen` `text=True` hívásnál add meg az `encoding="utf-8", errors="replace"` paramétereket.
@@ -225,7 +225,7 @@ A `server.py` jelenleg **6327 soros**. A legfontosabb osztályok és függvénye
 
 ## 6. Biztonsági modell
 
-- **Hálózati kötés:** A Mission Control kizárólag `127.0.0.1`-re (loopback) köt. **Nincs hitelesítés** a REST végpontokon — ne tedd ki nyilvános hálózatra reverse proxy vagy auth nélkül.
+- **Hálózati kötés:** Az Agentorium kizárólag `127.0.0.1`-re (loopback) köt. **Nincs hitelesítés** a REST végpontokon — ne tedd ki nyilvános hálózatra reverse proxy vagy auth nélkül.
 - **Titkok tárolása:** API kulcsok kizárólag a `.env` fájlban, OAuth tokenek a `.auth/cliproxy/*.json` fájlokban, a CCR gateway kulcs pedig a `%APPDATA%\claude-code-router\config.sqlite` `api_keys` táblájában vannak. Mindegyik gitignored vagy repón kívül esik.
 - **Maszkolás:** A `_mask_secret()` `xxxx••••••yyyy` formátumban adja vissza a kulcsokat az API válaszokban; nyers kulcs vagy token soha nem kerül logba vagy JSON válaszba.
 - **MCP kockázat:** A `mission_control` MCP szerver minden helyi agentnek megengedi új agent indítását, konfigurálását és más agenteknek való üzenetküldést (`--allowedTools mcp__mission_control__*`). Megbízhatatlan repo/prompt esetén a `send_message_to_agent` / `spawn_agent` / `configure_agent` jogosultságokat érdemes szűkíteni (lásd [PLAN.md](./PLAN.md)).

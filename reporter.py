@@ -48,7 +48,7 @@ def webhook_url() -> str:
 
 def build_report(error: str, model: str, provider: str, version: str, note: str = "") -> str:
     lines = [
-        f"Claude Mission Control v{version} — hibajelentés",
+        f"Agentorium v{version} — hibajelentés",
         f"Rendszer: {sys.platform} {'.'.join(map(str, sys.getwindowsversion()[:3])) if os.name == 'nt' else ''}",
         f"Modell: {model or 'ismeretlen'}",
         f"Szolgáltató: {provider or 'ismeretlen'}",
@@ -80,7 +80,7 @@ def _create_issue(token: str, report: str) -> str:
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
-            "User-Agent": "ClaudeMissionControl-Reporter",
+            "User-Agent": "Agentorium-Reporter",
         },
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
@@ -93,7 +93,7 @@ def _post(url: str, report: str) -> None:
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": "ClaudeMissionControl-Reporter"},
+        headers={"Content-Type": "application/json", "User-Agent": "Agentorium-Reporter"},
     )
     with urllib.request.urlopen(req, timeout=15) as resp:
         resp.read()

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Claude Mission Control — Two-Way Orchestrator Server (Python 3.12 stdlib only).
+"""Agentorium — Two-Way Orchestrator Server (Python 3.12 stdlib only).
 
 Serves:
-  - Mission Control UI (/)
+  - Agentorium UI (/)
   - Pixel Office (/office)
   - Agent Designer (/designer)
   - Static assets (/static/<path>)
@@ -393,7 +393,7 @@ atexit.register(stop_claw3d_process)
 
 
 def ensure_claw3d_bridge_running(wait_seconds: float = 3.0) -> tuple[bool, dict[str, Any]]:
-    """Ensure the Mission Control <-> Claw3D WS gateway bridge is running."""
+    """Ensure the Agentorium <-> Claw3D WS gateway bridge is running."""
     global _CLAW3D_BRIDGE_PROC
     bridge_port = _claw3d_bridge_port()
     if check_tcp_port("127.0.0.1", bridge_port, timeout=0.3):
@@ -3123,7 +3123,7 @@ class MissionControlState:
         if not self.activities:
             self.add_activity(
                 "system",
-                "Mission Control server initialized and listening for Claude Code hooks.",
+                "Agentorium server initialized and listening for Claude Code hooks.",
                 agent_id="system",
                 agent_name="System",
                 broadcast=False,
@@ -4317,12 +4317,12 @@ class MissionControlState:
             self.resolve_permission(
                 request_id,
                 "timeout",
-                "Timed out waiting for Mission Control approval",
+                "Timed out waiting for Agentorium approval",
             )
         return {
             "request_id": request_id,
             "decision": "timeout",
-            "reason": "Timed out waiting for Mission Control approval",
+            "reason": "Timed out waiting for Agentorium approval",
         }
 
     def ingest_hook(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -4504,7 +4504,7 @@ class MissionControlState:
         status: str | None = None,
         agent_name: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
-        """Mirror a live Claw3D 3D office message into Mission Control without triggering a reply.
+        """Mirror a live Claw3D 3D office message into Agentorium without triggering a reply.
 
         Accepts sender in ("user", "agent", "tool", "system") and optional status in
         ("Running", "Waiting", "Blocked", "Completed"). Auto-creates the target agent
@@ -4994,8 +4994,8 @@ class MissionControlState:
         summary = self.list_agents_summary()
         proj = summary.get("project_dir") or self.project_dir
         lines = [
-            "# Claude Mission Control GUI Context",
-            f"You are running LIVE inside Claude Mission Control GUI (http://127.0.0.1:{_MC_SERVER_PORT}).",
+            "# Agentorium GUI Context",
+            f"You are running LIVE inside Agentorium GUI (http://127.0.0.1:{_MC_SERVER_PORT}).",
             f"Active project directory: {proj}",
             (
                 f"Your identity: id='{agent_id}', name='{agent_snapshot.get('name', '')}', "
@@ -5004,7 +5004,7 @@ class MissionControlState:
                 f"worktree='{agent_snapshot.get('worktree', '')}'."
             ),
             "",
-            "## Live GUI Agent Roster (all agents currently visible in Mission Control):",
+            "## Live GUI Agent Roster (all agents currently visible in Agentorium):",
         ]
         for a in summary.get("agents") or []:
             mark = "  <-- YOU" if a.get("id") == agent_id else ""
@@ -5020,12 +5020,12 @@ class MissionControlState:
             lines.append(line)
         lines.extend([
             "",
-            "## Mission Control Coordination Tools (MCP server: `mission_control`):",
+            "## Agentorium Coordination Tools (MCP server: `mission_control`):",
             "Always use these MCP tools when the user asks about other GUI agents, asks to create a subagent harness/team in the GUI, change an agent's model/fallbacks, or delegate work to another GUI agent:",
             "- `mcp__mission_control__list_agents` — refresh the live roster of all GUI agents.",
             "- `mcp__mission_control__read_agent_messages` — read another GUI agent's chat history.",
-            "- `mcp__mission_control__spawn_agent` — create a new agent card directly in the Mission Control GUI (with optional model route, fallbacks, and initial_prompt).",
-            "- `mcp__mission_control__deploy_team` — deploy a full multi-agent harness/team in the Mission Control GUI.",
+            "- `mcp__mission_control__spawn_agent` — create a new agent card directly in the Agentorium GUI (with optional model route, fallbacks, and initial_prompt).",
+            "- `mcp__mission_control__deploy_team` — deploy a full multi-agent harness/team in the Agentorium GUI.",
             "- `mcp__mission_control__send_message_to_agent` — send a task to another GUI agent and optionally wait for its reply.",
             "- `mcp__mission_control__configure_agent` — update an agent's model or Fallback #1/#2/#3 routes.",
             "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Ingyenes / Fizetős).",
@@ -5756,7 +5756,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             if target.is_file():
                 self._serve_file(target)
             else:
-                self._send_bytes(b"<h1>Claude Mission Control</h1><p>static/index.html missing</p>", "text/html; charset=utf-8")
+                self._send_bytes(b"<h1>Agentorium</h1><p>static/index.html missing</p>", "text/html; charset=utf-8")
             return
 
         if path in ("/office", "/office/"):
@@ -5793,7 +5793,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "status": "ok",
-                "service": "claude-mission-control",
+                "service": "agentorium",
                 "agents": len(snap["agents"]),
             })
             return
@@ -5823,9 +5823,9 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "status": "ok",
-                "profileName": "Claude Mission Control",
+                "profileName": "Agentorium",
                 "runtime": {
-                    "name": "claude-mission-control",
+                    "name": "agentorium",
                     "version": UPDATER.current_version,
                     "vendor": "local",
                     "status": "ok",
@@ -6398,7 +6398,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServe
     global _MC_SERVER_PORT
     applog.install()
     load_dotenv()
-    applog.info("start", f"Mission Control v{UPDATER.current_version} on port {port} (python {sys.version.split()[0]})")
+    applog.info("start", f"Agentorium v{UPDATER.current_version} on port {port} (python {sys.version.split()[0]})")
     _MC_SERVER_PORT = int(port)
     server = MissionHTTPServer((host, port), MissionRequestHandler)
     STATE.start_watchers()
@@ -6439,11 +6439,11 @@ def main() -> None:
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", os.environ.get("MISSION_CONTROL_PORT", "8787")) or "8787")
     server = create_server(host=host, port=port)
-    print(f"Claude Mission Control running at http://{host}:{port}", flush=True)
+    print(f"Agentorium running at http://{host}:{port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Claude Mission Control...", flush=True)
+        print("\nShutting down Agentorium...", flush=True)
         STATE.stop_demo(silent=True)
     finally:
         STATE.stop_watchers()

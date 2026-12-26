@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>Claude Mission Control</h1>
+<h1>Agentorium</h1>
 <p><strong>Windows 11 Multi-Agent Orchestration Hub &amp; Native Desktop App</strong></p>
 <p>Egyesített, helyi vezérlőközpont több OAuth előfizetés, 16 API szolgáltató, kétirányú Claude Code hookok,<br/>élő MCP agent-to-agent koordináció és 3 azonnali vizualizációs mód kezelésére.</p>
 
@@ -31,7 +31,7 @@
 ## 📸 Előnézet
 
 <p align="center">
-  <img src="docs/screenshots/mission-control-normal.png" alt="Claude Mission Control — Normal Mode (Agent Hierarchiafa, Provider Pool, Live Chat)" width="100%" />
+  <img src="docs/screenshots/mission-control-normal.png" alt="Agentorium — Normal Mode (Agent Hierarchiafa, Provider Pool, Live Chat)" width="100%" />
   <br/>
   <sub><b>Normal Mode:</b> SVG hierarchiafa, 12-kapszulás Provider Pool, élő MCP <code>deploy_team</code> beszélgetés és Activity Feed</sub>
 </p>
@@ -91,7 +91,7 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🤖 Natív MCP Agent-to-Agent Koordináció</h3>
-      A Mission Controlban futó összes élő agent látja a teljes GUI roster listát, és a stdlib <b><code>mission_control</code> MCP szerveren</b> (7 tool) keresztül képes új agentet/csapatot létrehozni, modellt állítani és feladatot delegálni.
+      Az Agentoriumban futó összes élő agent látja a teljes GUI roster listát, és a stdlib <b><code>mission_control</code> MCP szerveren</b> (7 tool) keresztül képes új agentet/csapatot létrehozni, modellt állítani és feladatot delegálni.
     </td>
     <td width="50%" valign="top">
       <h3>🛡️ Kétirányú Claude Code Hookok</h3>
@@ -106,7 +106,7 @@
 
 ```mermaid
 flowchart LR
-    UI["Böngésző / Edge WebView2 (ClaudeMissionControl.exe)"] -->|"HTTP REST + SSE :8787"| MC["Mission Control (server.py)"]
+    UI["Böngésző / Edge WebView2 (Agentorium.exe)"] -->|"HTTP REST + SSE :8787"| MC["Agentorium (server.py)"]
     MC -->|"claude.exe -p (stream-json)"| CLI["Claude Code CLI"]
     CLI -->|"stdio JSON-RPC 2.0 (UTF-8)"| MCP["mission_mcp.py (MCP)"]
     MCP -->|"REST :8787"| MC
@@ -121,7 +121,7 @@ flowchart LR
 
 | Réteg | Komponens | Port / Fájl |
 |---|---|---|
-| **Asztali alkalmazás** | `ClaudeMissionControl.exe` (pywebview + Edge WebView2) | `desktop_app.py`, `app.bat` |
+| **Asztali alkalmazás** | `Agentorium.exe` (pywebview + Edge WebView2) | `desktop_app.py`, `app.bat` |
 | **Fő szerver & UI** | Python 3.12 stdlib HTTP/SSE + Vanilla JS/HTML/CSS | `http://127.0.0.1:8787` (`server.py`, `static/`) |
 | **Router (CCR)** | `@musistudio/claude-code-router` `v3.1.6` | `3456` (core `3457`, web UI `3458`) |
 | **OAuth Proxy** | `bin/cliproxyapi.exe` `v8.1.38` | `8317` (`configs/cliproxy-config.yaml`) |
@@ -145,9 +145,9 @@ Copy-Item .env.example .env
 
 | Mód | Parancs / Fájl | Leírás |
 |---|---|---|
-| **Asztali EXE** | `ClaudeMissionControl.exe` | Natív Edge WebView2 ablak, automatikus szolgáltatáskezeléssel. |
+| **Asztali EXE** | `Agentorium.exe` | Natív Edge WebView2 ablak, automatikus szolgáltatáskezeléssel. |
 | **Python launcher** | `app.bat` vagy `python desktop_app.py` | Kapcsolók: `--port <N>`, `--no-router`, `--no-claw3d`, `--smoke-test`. |
-| **Böngészős indítás** | `start.bat` vagy `.\start.ps1` | CLIProxyAPI + CCR szinkron + Mission Control szerver + böngésző. |
+| **Böngészős indítás** | `start.bat` vagy `.\start.ps1` | CLIProxyAPI + CCR szinkron + Agentorium szerver + böngésző. |
 
 ```powershell
 # Példa kapcsolók a PowerShell indítóhoz
@@ -173,10 +173,10 @@ Copy-Item .env.example .env
 **EXE build & smoke teszt:**
 ```powershell
 .\scripts\build-desktop-exe.ps1
-.\ClaudeMissionControl.exe --smoke-test --no-router --port 8798
+.\Agentorium.exe --smoke-test --no-router --port 8798
 ```
 
-**Szintaxis-ellenőrzés és tesztek** *(előtte állítsd le a futó `ClaudeMissionControl.exe`-t)*:
+**Szintaxis-ellenőrzés és tesztek** *(előtte állítsd le a futó `Agentorium.exe`-t)*:
 ```powershell
 python -m py_compile server.py hooks\mission_hook.py scripts\sync-ccr-config.py scripts\mission_mcp.py
 node --check static\app.js
@@ -184,7 +184,7 @@ python -m unittest tests/test_mission_control.py
 ```
 
 **Billentyűparancsok:**
-- <kbd>Ctrl</kbd> + <kbd>1</kbd> / <kbd>Ctrl</kbd> + <kbd>2</kbd> — Váltás `Mission Control` és `Agent Designer` között
+- <kbd>Ctrl</kbd> + <kbd>1</kbd> / <kbd>Ctrl</kbd> + <kbd>2</kbd> — Váltás `Dashboard` és `Agent Designer` között
 - <kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>Alt</kbd> + <kbd>2</kbd> / <kbd>Alt</kbd> + <kbd>3</kbd> — `Normal Mode` / `Office 3D` / `Office 2D`
 - <kbd>Esc</kbd> — Modális ablakok és menük bezárása
 

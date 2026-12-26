@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Claude Mission Control</title>
-  <meta name="description" content="Unified Multi-Agent Orchestrator &amp; Mission Control Dashboard for Claude Code" />
+  <title>Agentorium</title>
+  <meta name="description" content="Unified Multi-Agent Orchestrator &amp; Agentorium Dashboard for Claude Code" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -24,20 +24,20 @@
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-title">Claude Mission Control <button type="button" class="version-badge" id="app-version" title="Verzió és frissítés">v…</button></span>
+          <span class="brand-title">Agentorium <button type="button" class="version-badge" id="app-version" title="Verzió és frissítés">v…</button></span>
           <span class="brand-subtitle">Multi-Agent Orchestrator</span>
         </div>
       </div>
 
       <nav class="tab-switcher" role="tablist" aria-label="Primary Views">
-        <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-mission" data-tab="mission" id="tab-mission" type="button" title="Mission Control (Ctrl+1)">
+        <button class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-mission" data-tab="mission" id="tab-mission" type="button" title="Dashboard (Ctrl+1)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
             <rect x="14" y="3" width="7" height="7" rx="1.5" />
             <rect x="8.5" y="14" width="7" height="7" rx="1.5" />
             <path d="M6.5 10v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2M12 13v1" />
           </svg>
-          <span>Mission Control</span>
+          <span>Dashboard</span>
           <span class="tab-alert-badge hidden" id="tab-mission-alert" title="Pending permission requests">0</span>
         </button>
 
@@ -67,7 +67,7 @@
       </div>
     </header>
 
-    <!-- Tab 1: Unified Mission Control (Normal Mode | Office 3D | Office 2D) -->
+    <!-- Tab 1: Unified Agentorium (Normal Mode | Office 3D | Office 2D) -->
     <section class="tab-view active" id="view-mission" role="tabpanel" aria-labelledby="tab-mission">
       <!-- Top Status Row (shared in ALL 3 visual modes) -->
       <div class="status-bar">
@@ -173,7 +173,7 @@
 
           <!-- Persistent Center Stage Header: 3-Way Visual Mode Switcher -->
           <div class="stage-mode-bar" id="stage-mode-bar">
-            <div class="visual-mode-switcher" role="group" aria-label="Mission Control Visual Mode">
+            <div class="visual-mode-switcher" role="group" aria-label="Dashboard Visual Mode">
               <button type="button" class="visual-mode-btn active" id="btn-mode-normal" data-visual-mode="normal" aria-pressed="true" title="Normal Hierarchy Tree (Alt+1)">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="5" r="2.5" />
@@ -450,7 +450,7 @@
       <div class="modal-header">
         <div>
           <h2 id="agent-modal-title">Spawn New Agent</h2>
-          <p class="modal-subtitle">Register a new agent card into the Mission Control hierarchy.</p>
+          <p class="modal-subtitle">Register a new agent card into the Agentorium hierarchy.</p>
         </div>
         <button type="button" class="icon-btn" id="btn-close-modal" aria-label="Close modal">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -620,7 +620,7 @@
                   <span class="pricing-badge is-custom" id="claude-app-mode-badge">Ellenőrzés…</span>
                 </div>
                 <div class="settings-section-sub" id="claude-app-mode-desc">
-                  <strong>Eredeti Claude</strong> módban a rendes Claude Desktop és CLI a saját beépített Anthropic modelljeit (Opus / Sonnet / Haiku) mutatja, miközben a Mission Control továbbra is a CCR-en és az összes OAuth fiókon/API-n fut. <strong>CCR (3P Gateway)</strong> módban a Claude Desktop a CCR modelllistáját jeleníti meg.
+                  <strong>Eredeti Claude</strong> módban a rendes Claude Desktop és CLI a saját beépített Anthropic modelljeit (Opus / Sonnet / Haiku) mutatja, miközben az Agentorium továbbra is a CCR-en és az összes OAuth fiókon/API-n fut. <strong>CCR (3P Gateway)</strong> módban a Claude Desktop a CCR modelllistáját jeleníti meg.
                 </div>
               </div>
             </div>

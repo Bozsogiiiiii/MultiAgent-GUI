@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds standalone ClaudeMissionControl.exe using PyInstaller.
+    Builds standalone Agentorium.exe using PyInstaller.
 #>
 [CmdletBinding()]
 param()
@@ -17,13 +17,13 @@ if (-not (Test-Path $iconPath)) {
 $workDir = Join-Path $RepoRoot "build\pyinstaller"
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
-Write-Host "[build] Building ClaudeMissionControl.exe via PyInstaller..." -ForegroundColor Cyan
+Write-Host "[build] Building Agentorium.exe via PyInstaller..." -ForegroundColor Cyan
 
 & python -m PyInstaller `
     --noconfirm `
     --onefile `
     --windowed `
-    --name ClaudeMissionControl `
+    --name Agentorium `
     --icon "$iconPath" `
     --distpath . `
     --workpath "build\pyinstaller" `
@@ -43,7 +43,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller exited with code $LASTEXITCODE"
 }
 
-$exePath = Join-Path $RepoRoot "ClaudeMissionControl.exe"
+$exePath = Join-Path $RepoRoot "Agentorium.exe"
 if (-not (Test-Path $exePath)) {
     throw "Expected output not found: $exePath"
 }

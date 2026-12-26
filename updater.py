@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Auto-updater for Claude Mission Control (Python 3.12 stdlib only).
+"""Auto-updater for Agentorium (Python 3.12 stdlib only).
 
 The VERSION file on the GitHub ``main`` branch is the release marker: a higher
 number there means a new update.
@@ -51,7 +51,7 @@ MAX_ZIP_BYTES = 200 * 1024 * 1024
 # Never written by a zip update (user data, secrets, local binaries).
 PROTECTED_TOP = {".git", ".env", ".auth", "data", "bin", "vendor", "build", "dist", "logs"}
 KEEP_IF_EXISTS = {"configs/cliproxy-config.yaml"}
-# Files frozen into ClaudeMissionControl.exe: changing them requires a rebuild.
+# Files frozen into Agentorium.exe: changing them requires a rebuild.
 EXE_SOURCES = ("desktop_app.py", "static/icon.ico")
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -85,7 +85,7 @@ class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _github_get(url: str, accept: str) -> bytes:
-    headers = {"Accept": accept, "User-Agent": "ClaudeMissionControl-Updater"}
+    headers = {"Accept": accept, "User-Agent": "Agentorium-Updater"}
     token = os.environ.get("GITHUB_UPDATE_TOKEN", "").strip() or github_auth.token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -414,7 +414,7 @@ class UpdateManager:
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 self._set(state="error", message=str(exc))
                 return self.payload()
-            rebuild = before != _exe_fingerprint() and (BASE_DIR / "ClaudeMissionControl.exe").is_file()
+            rebuild = before != _exe_fingerprint() and any((BASE_DIR / name).is_file() for name in ("Agentorium.exe", "Claude" "MissionControl.exe"))
             self._set(state="restarting", message=f"v{latest} telepítve, újraindítás…", update_available=False)
             restarting = True
             threading.Timer(1.5, self._restart, args=(rebuild,)).start()

@@ -1,6 +1,6 @@
-# Claude Mission Control — Alkalmazásdokumentáció
+# Agentorium — Alkalmazásdokumentáció
 
-Teljes körű felhasználói, üzemeltetési és API referencia a **Claude Mission Control (Multi-AgentUI)** Windows 11 több-agent orchestrációs alkalmazáshoz.
+Teljes körű felhasználói, üzemeltetési és API referencia az **Agentorium (Multi-AgentUI)** Windows 11 több-agent orchestrációs alkalmazáshoz.
 
 ## Tartalomjegyzék
 
@@ -22,7 +22,7 @@ Teljes körű felhasználói, üzemeltetési és API referencia a **Claude Missi
 
 ## 1. Áttekintés
 
-A **Claude Mission Control** egy helyi, Windows 11-re optimalizált több-agent vezérlőközpont, amely egyetlen egységes felületen fogja össze:
+Az **Agentorium** egy helyi, Windows 11-re optimalizált több-agent vezérlőközpont, amely egyetlen egységes felületen fogja össze:
 
 - a **Claude Code CLI** élő munkameneteit (`stream-json` kétirányú chattel és eszköz-jóváhagyással),
 - a **több előfizetéses OAuth poolokat** (pl. több Claude Pro/Max és több Codex fiók, `CLIProxyAPI` alapon),
@@ -44,7 +44,7 @@ A **Claude Mission Control** egy helyi, Windows 11-re optimalizált több-agent 
 | **Node.js + npm** | Node.js LTS (a `claude` CLI és `ccr` futtatásához) |
 | **Claude Code CLI** | `@anthropic-ai/claude-code` globálisan telepítve (`claude` parancs) |
 | **Claude Code Router** | `@musistudio/claude-code-router` (`v3.1.6`, `ccr` parancs) |
-| **Edge WebView2 Runtime** | Az asztali `ClaudeMissionControl.exe` megjelenítéséhez (Win 11-en alapértelmezett) |
+| **Edge WebView2 Runtime** | Az asztali `Agentorium.exe` megjelenítéséhez (Win 11-en alapértelmezett) |
 | **CLIProxyAPI** | `bin/cliproxyapi.exe` (`v8.1.38`) — OAuth poolhoz |
 | **Opcionális** | `modal` Python csomag a `modal_vllm.py` szerverless GPU végponthoz; `PyInstaller` + `pywebview` csak az EXE újrafordításához |
 
@@ -60,9 +60,9 @@ A **Claude Mission Control** egy helyi, Windows 11-re optimalizált több-agent 
 
 | Indítási mód | Parancs / fájl | Megjegyzés |
 |---|---|---|
-| **Asztali EXE** | `ClaudeMissionControl.exe` | Natív Edge WebView2 ablak, parancsikonként is használható. |
+| **Asztali EXE** | `Agentorium.exe` | Natív Edge WebView2 ablak, parancsikonként is használható. |
 | **Python launcher** | `app.bat` vagy `python desktop_app.py` | Támogatott kapcsolók: `--port <N>`, `--no-router`, `--no-claw3d`, `--smoke-test`. |
-| **Böngészős indítás** | `start.bat` vagy `.\start.ps1` | Elindítja a CLIProxyAPI-t, CCR-t, Mission Control szervert és megnyitja a böngészőt. |
+| **Böngészős indítás** | `start.bat` vagy `.\start.ps1` | Elindítja a CLIProxyAPI-t, CCR-t, Agentorium szervert és megnyitja a böngészőt. |
 
 ### 3.2 A `start.ps1` kapcsolói
 
@@ -89,7 +89,7 @@ A `scripts/install-hooks.ps1` kis- és nagybetű-érzékeny Python JSON parserre
 
 ```powershell
 .\scripts\build-desktop-exe.ps1
-.\ClaudeMissionControl.exe --smoke-test --no-router --port 8798
+.\Agentorium.exe --smoke-test --no-router --port 8798
 ```
 
 ---
@@ -98,7 +98,7 @@ A `scripts/install-hooks.ps1` kis- és nagybetű-érzékeny Python JSON parserre
 
 ### 4.1 Fő felület és felső sáv (Topbar)
 
-- **Tabváltó:** `Mission Control` (`Ctrl+1`) és `Agent Designer` (`Ctrl+2`).
+- **Tabváltó:** `Dashboard` (`Ctrl+1`) és `Agent Designer` (`Ctrl+2`).
 - **Vizualizációs módok:** `Normal Mode` (`Alt+1`), `Office 3D` (`Alt+2`), `Office 2D` (`Alt+3`). A választás `localStorage`-ban (`mc:visual_mode`) és a `data/mission_state.json`-ban is mentődik (`POST /api/prefs`).
 - **Projekt választó:** A munkakönyvtár váltása (`POST /api/project`) automatikusan újraszkenneli a Git worktree-ket.
 - **Beállítások (`#btn-open-settings`):** Megnyitja az `Accounts`, `API` és `Routing & Modellek` ablakot (a Pool sávban lévő fogaskerék ikon is ide vezet).
@@ -125,13 +125,13 @@ Ha egy Claude Code agent `PermissionRequest` hookot küld (pl. parancs futtatás
 ### 4.5 `+ New Agent` és `Agent Designer`
 
 - **`+ New Agent`:** Név, szerep, szülő agent, Git worktree, valamint csoportosított **Elsődleges modell** és **Fallback #1 / #2 / #3** legördülők (fiókhoz kötött `pinned`, pool és árazással jelölt API modellek).
-- **`Agent Designer` (`Ctrl+2`):** Beágyazott vizuális tervező (`/designer`) + **Deploy Team Preset** gombok (*Full-Stack Squad*, *Five Minds Protocol*, *Cascade Cost Team*), amelyek a `POST /api/team/deploy` végponttal azonnal létrehozzák a csapatot a Mission Controlban.
+- **`Agent Designer` (`Ctrl+2`):** Beágyazott vizuális tervező (`/designer`) + **Deploy Team Preset** gombok (*Full-Stack Squad*, *Five Minds Protocol*, *Cascade Cost Team*), amelyek a `POST /api/team/deploy` végponttal azonnal létrehozzák a csapatot az Agentoriumban.
 
 ### 4.6 Billentyűparancsok
 
 | Kombináció | Művelet |
 |---|---|
-| `Ctrl+1` / `Ctrl+2` | Váltás Mission Control / Agent Designer fül között |
+| `Ctrl+1` / `Ctrl+2` | Váltás Dashboard / Agent Designer fül között |
 | `Alt+1` / `Alt+2` / `Alt+3` | Váltás `Normal` / `Office 3D` / `Office 2D` mód között |
 | `Esc` | Modális ablakok és menük bezárása |
 
@@ -190,7 +190,7 @@ Minden Account és API kártyán folyamatjelző sávok mutatják a hátralévő 
 ### 5.4 `Routing & Modellek` fül + Claude alkalmazás mód váltó
 
 - **Claude alkalmazás mód (Desktop & CLI):** Két gomb a fül tetején:
-  - **`Eredeti Claude (Beépített modellek)`**: A rendes Claude Desktop és a terminálos `claude` CLI a saját beépített Anthropic modelljeit mutatja (`Opus / Sonnet / Haiku`), miközben a Mission Control továbbra is a CCR-t és az összes OAuth fiókot/API-t használja.
+  - **`Eredeti Claude (Beépített modellek)`**: A rendes Claude Desktop és a terminálos `claude` CLI a saját beépített Anthropic modelljeit mutatja (`Opus / Sonnet / Haiku`), miközben az Agentorium továbbra is a CCR-t és az összes OAuth fiókot/API-t használja.
   - **`CCR 3P Gateway (Összes modell)`**: A Claude Desktop a CCR modelllistáját jeleníti meg `3p` módban.
   - *Fontos:* Módváltás után ha fut a `Claude Desktop`, zárd be teljesen (a tálcáról is), majd indítsd újra!
 - **Fő Agent (Project Manager / CCR alapértelmezett):** `Primary`, `Think`, `Background`, `Fallback #1`, `Fallback #2`, `Fallback #3`. Mentéskor a `data/routing_config.json` frissül, a `pm` agent és a CCR újratöltődik.
@@ -208,12 +208,12 @@ A belső azonosító mindig `szolgaltato,modell` alakú (vesszővel elválasztva
 - **Round-Robin Pool (OAuth):** `cliproxy,claude-sonnet-5-6` — a CLIProxyAPI automatikusan szétosztja az összes aktív Claude fiók között.
 - **API szolgáltató:** `cerebras,qwen-3.8-27b`, `openrouter,google/gemma-4-31b-it:free`, stb.
 
-Amikor a Mission Control elindítja a `claude.exe` CLI-t, az első vesszőt `/`-re cseréli (`--model cliproxy/claude-sonnet-5-6`).
+Amikor az Agentorium elindítja a `claude.exe` CLI-t, az első vesszőt `/`-re cseréli (`--model cliproxy/claude-sonnet-5-6`).
 
 ### 6.2 Kétszintű fallback
 
 1. **CCR szintű (`Router.fallback`):** Ha egy API vagy OAuth hívás `429`/hibát ad, a CCR `retryCount: 1` után átvált a globális fallback listára.
-2. **Mission Control agent szintű:** Ha a `claude.exe` `API Error:`-t ad vissza, nem 0-val lép ki, vagy eléri a timeoutot (`90s` ha van még fallback, `180s` az utolsó próbánál), a szerver automatikusan a következő agent-szintű fallbackkel (`FB1 → FB2 → FB3`) indítja újra a promptot.
+2. **Agentorium agent szintű:** Ha a `claude.exe` `API Error:`-t ad vissza, nem 0-val lép ki, vagy eléri a timeoutot (`90s` ha van még fallback, `180s` az utolsó próbánál), a szerver automatikusan a következő agent-szintű fallbackkel (`FB1 → FB2 → FB3`) indítja újra a promptot.
 
 ### 6.3 Ajánlott stabil láncok vs. ismert problémás modellek
 
@@ -240,7 +240,7 @@ Amikor a Mission Control elindítja a `claude.exe` CLI-t, az első vesszőt `/`-
 
 Minden élő `claude.exe` hívás automatikusan megkapja:
 
-1. a Mission Control GUI **élő agent listáját** (`--append-system-prompt`, `--system-prompt-snapshot off`), hogy azonnal tudja, kik vannak még bent és mi a státuszuk;
+1. az Agentorium GUI **élő agent listáját** (`--append-system-prompt`, `--system-prompt-snapshot off`), hogy azonnal tudja, kik vannak még bent és mi a státuszuk;
 2. a `mission_control` **stdio MCP szervert** (`scripts/mission_mcp.py`), amivel 7 toolt hívhat meg:
 
 | MCP Tool | Paraméterek | Funkció |
@@ -254,7 +254,7 @@ Minden élő `claude.exe` hívás automatikusan megkapja:
 | `list_available_models` | *(nincs)* | Elérhető fiókok, poolok és API modellek listája pontos CCR útvonalakkal és árazással. |
 
 **Példa magyar promptok a GUI-ban:**
-- *„Milyen agentek vannak jelenleg a Mission Control GUI-ban, és mi a státuszuk?”*
+- *„Milyen agentek vannak jelenleg az Agentorium GUI-ban, és mi a státuszuk?”*
 - *„Nézd meg a `list_available_models`-t, és hozz létre egy 3 fős subagent harnesst (Tech Lead, Frontend, QA) a megfelelő modellekkel és stabil fallbackekkel.”*
 - *„Kérdezd meg a `dev-lead` agentet, mi volt a legutóbbi terve, és foglald össze.”*
 
@@ -264,7 +264,7 @@ Minden élő `claude.exe` hívás automatikusan megkapja:
 
 A `configs/claude-hooks.json` mind a **8** eseményt a `hooks/mission_hook.py`-ra köti:
 
-| Esemény | Hatás a Mission Controlban |
+| Esemény | Hatás az Agentoriumban |
 |---|---|
 | `SessionStart` | Agent státusz `Waiting`, rendszerüzenet a munkamenet kezdetéről. |
 | `UserPromptSubmit` | Agent státusz `Running`, user üzenet (deduplikálva). |
@@ -275,7 +275,7 @@ A `configs/claude-hooks.json` mind a **8** eseményt a `hooks/mission_hook.py`-r
 | `PermissionRequest` | Agent `Blocked`, piros jóváhagyó sáv; long-poll válasz `allow`/`deny`. |
 | `Stop` | Végső válasz (deduplikálva, `API Error:` szűrve) és `Waiting` státusz. |
 
-- **Fail-open biztonság:** Ha a Mission Control szerver nem elérhető, a `mission_hook.py` mindig `0`-s kilépési kóddal tér vissza, így soha nem blokkolja a Claude Code-ot.
+- **Fail-open biztonság:** Ha az Agentorium szerver nem elérhető, a `mission_hook.py` mindig `0`-s kilépési kóddal tér vissza, így soha nem blokkolja a Claude Code-ot.
 - **Attribúció:** Ha a `MISSION_CONTROL_AGENT_ID` környezeti változó ki van töltve és a payload nem tartalmaz `agent_id`-t, a hook automatikusan az adott agent kártyájához könyveli az eseményt.
 
 ---
@@ -317,7 +317,7 @@ Alapértelmezett URL: `http://127.0.0.1:8787` (minden válasz JSON, kivéve `/ap
 | `POST /api/state/reset` | `{}` | Állapot visszaállítása. |
 | `POST /api/demo/start` / `POST /api/demo/stop` | `{}` | Demo raj indítása / leállítása. |
 | `POST /api/claw3d/start` | `{}` | Claw3D szerver indítása. |
-| `POST /api/claw3d/message` | `agent_id?`, `sender`, `text`, `status?`, `agent_name?` | Claw3D üzenet tükrözése a Mission Controlba. |
+| `POST /api/claw3d/message` | `agent_id?`, `sender`, `text`, `status?`, `agent_name?` | Claw3D üzenet tükrözése az Agentoriumba. |
 | `POST /api/settings/api-keys` | `keys{}`, `clear[]`, `sync?` | `.env` kulcsok tömeges frissítése + CCR szinkron. |
 | `POST /api/settings/api-providers/add` | `provider_id`, `api_key?`, `label?`, `base_url?`, `models?`, `entry_id?` | API szolgáltató hozzáadása vagy szerkesztése. |
 | `POST /api/settings/api-providers/delete` | `provider_id?`, `entry_id?` | API szolgáltató és kulcs eltávolítása. |
@@ -341,7 +341,7 @@ Alapértelmezett URL: `http://127.0.0.1:8787` (minden válasz JSON, kivéve `/ap
 
 | Kulcs | Alapérték / leírás |
 |---|---|
-| `MISSION_CONTROL_PORT` | `8787` — Mission Control HTTP szerver portja |
+| `MISSION_CONTROL_PORT` | `8787` — Agentorium HTTP szerver portja |
 | `CCR_PORT` | `3456` — `claude-code-router` gateway port |
 | `CLIPROXY_PORT` | `8317` — `cliproxyapi.exe` port |
 | `CLIPROXY_API_KEY` | `cliproxy-local-key` — helyi megosztott kulcs a CCR ↔ CLIProxyAPI között |
@@ -384,7 +384,7 @@ Alapértelmezett URL: `http://127.0.0.1:8787` (minden válasz JSON, kivéve `/ap
 | `HTTP 429` / `HTTP 413` az agent válaszában | OpenRouter `:free` rate limit / Groq túl nagy tool prompt | Állítsd a fallback láncot Cerebras `qwen-3.8-27b`, Gemini `gemini-3.5-flash-lite`, NVIDIA `nemotron-3.5-lightning` vagy a 2. Claude fiókra. |
 | Prompt időtúllépés (`90s` / `180s`) | Lassú vagy beragadt upstream modell | Válassz gyorsabb elsődleges/fallback modellt (kerüld a `kimi-k3.1-pro`-t). |
 | Magyar ékezetek eltorzulva (`alĂˇbbi`) | Régebbi futásból mentett üzenet | Az új üzenetek már UTF-8-ban érkeznek; a régi buborékokat `Clear Session` vagy egy javító szkript takarítja el (lásd [PLAN.md](./PLAN.md)). |
-| `8787`-es port foglalt / tesztek elbuknak | Fut a `ClaudeMissionControl.exe` | Állítsd le az EXE-t tesztelés előtt (`Get-Process ClaudeMissionControl`). |
+| `8787`-es port foglalt / tesztek elbuknak | Fut az `Agentorium.exe` | Állítsd le az EXE-t tesztelés előtt (`Get-Process Agentorium`). |
 | `ccr restart` hibát ad | Nem létezik CCR v3.1.6-ban | Használj `ccr stop` majd `ccr start` parancsot. |
 | 2. Claude OAuth belépés felülírta az 1. fiókot | Böngésző ugyanabba a fiókba volt bejelentkezve | Használj `no_browser` módot és nyisd meg a linket **inkognitó** ablakban. |
 | Agent nem látja a többi GUI agentet | Hiányzik/elavult MCP config vagy `python` nincs `PATH`-ban | Ellenőrizd a `data/mcp_config_<id>.json` fájlt, a `python --version` elérhetőségét és a `scripts/mission_mcp.py` futtathatóságát. |
@@ -393,7 +393,7 @@ Alapértelmezett URL: `http://127.0.0.1:8787` (minden válasz JSON, kivéve `/ap
 
 ## 12. Tesztelés
 
-Állítsd le a futó `ClaudeMissionControl.exe`-t, várd meg, míg a `8787`-es port felszabadul, majd:
+Állítsd le a futó `Agentorium.exe`-t, várd meg, míg a `8787`-es port felszabadul, majd:
 
 ```powershell
 python -m py_compile server.py hooks\mission_hook.py scripts\sync-ccr-config.py scripts\mission_mcp.py
@@ -426,7 +426,7 @@ A `tests/test_mission_control.py` **14 tesztből** áll (~78 mp):
 
 - A szerver csak a `127.0.0.1` interfészen hallgat — nincs külső hálózati hozzáférésre tervezve.
 - API kulcsok, OAuth tokenek, CCR `local-gateway` kulcs és személyes adatok (pl. e-mail címek) **soha** ne kerüljenek git commitba, dokumentációba vagy képernyőkép-megosztásba.
-- A `.gitignore` kizárja: `.env`, `.env.*` (kivéve `.env.example`), `.auth/`, `bin/`, `data/`, `logs/`, `vendor/`, `build/`, `dist/`, `ClaudeMissionControl.exe`.
+- A `.gitignore` kizárja: `.env`, `.env.*` (kivéve `.env.example`), `.auth/`, `bin/`, `data/`, `logs/`, `vendor/`, `build/`, `dist/`, `Agentorium.exe`.
 - A UI minden külső/dinamikus szöveget `textContent` segítségével jelenít meg (XSS védelem).
 
 ## Automatikus frissítés
@@ -456,7 +456,7 @@ A `tests/test_mission_control.py` **14 tesztből** áll (~78 mp):
 Az `errorcodes.py` a modellhibákhoz kódot és magyar magyarázatot rendel (MC-LIMIT, HTTP 401/402/403/404/429/500/502/503/529, MC-CONTEXT, MC-TIMEOUT, MC-NETWORK, MC-CLI, HTTP 400, MC-UNKNOWN). Új kódot a `_RULES` listába kell felvenni.
 
 ### Napló
-`logs/mission-control.log` (3 MB-onként forgatva): tevékenységek, HTTP kérések, modell- és CLI-hibák, frissítés, bejelentkezés, felületi (JS) hibák, kezeletlen kivételek. A sidecar folyamatok: `logs/cliproxy.log`, `logs/claw3d.log`, `logs/claw3d-bridge.log` (ezek nincsenek kitakarva, és csak az EXE újraépítése után készülnek). A fő napló a felismert kulcsokat, e-mail címeket és felhasználóneveket kitakarja, de tartalmazhat prompt-részleteket. Megnyitás: Beállítások → Frissítés & GitHub → Naplómappa megnyitása.
+`logs/agentorium.log` (3 MB-onként forgatva): tevékenységek, HTTP kérések, modell- és CLI-hibák, frissítés, bejelentkezés, felületi (JS) hibák, kezeletlen kivételek. A sidecar folyamatok: `logs/cliproxy.log`, `logs/claw3d.log`, `logs/claw3d-bridge.log` (ezek nincsenek kitakarva, és csak az EXE újraépítése után készülnek). A fő napló a felismert kulcsokat, e-mail címeket és felhasználóneveket kitakarja, de tartalmazhat prompt-részleteket. Megnyitás: Beállítások → Frissítés & GitHub → Naplómappa megnyitása.
 
 ## Hibajelentés
 
@@ -464,4 +464,4 @@ Az `errorcodes.py` a modellhibákhoz kódot és magyar magyarázatot rendel (MC-
 - A felismert kulcsok, e-mail címek és Windows felhasználónevek kitakarva. A mintaalapú szűrés nem tökéletes.
 - **Fogadás:** Discord webhook a `configs/report.json` `discord_webhook_url` mezőjében (vagy `MISSION_CONTROL_REPORT_WEBHOOK`). A fájlban lévő cím a frissítéssel jut el a felhasználókhoz; aki látja, írhat a csatornába, visszaélésnél töröld és cseréld.
 - Webhook nélkül vagy sikertelen küldésnél a jelentés a `data/reports/` mappába kerül, és kimásolható.
-- Csak a Mission Controlból indított promptok hibáira vonatkozik.
+- Csak az Agentoriumból indított promptok hibáira vonatkozik.

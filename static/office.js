@@ -127,7 +127,7 @@
   const inspSend = document.getElementById("inspSend");
   const inspFeedback = document.getElementById("inspFeedback");
 
-  // Show HQ link only when opened standalone (not embedded in Mission Control iframe)
+  // Show HQ link only when opened standalone (not embedded in Agentorium iframe)
   try {
     if (window.self === window.top) {
       hqLink.style.display = "inline-flex";
@@ -1984,7 +1984,7 @@
     }
   }
 
-  // Real-time SSE connection (shared stream with Mission Control)
+  // Real-time SSE connection (shared stream with Agentorium)
   let evtSource = null;
   let reconnectTimer = null;
 

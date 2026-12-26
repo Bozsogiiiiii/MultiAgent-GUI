@@ -98,7 +98,7 @@ def status() -> dict[str, Any]:
 
 
 def _request(url: str, form: dict[str, str] | None = None, access_token: str = "") -> dict[str, Any]:
-    headers = {"Accept": "application/json", "User-Agent": "ClaudeMissionControl"}
+    headers = {"Accept": "application/json", "User-Agent": "Agentorium"}
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
     data = urllib.parse.urlencode(form).encode("ascii") if form else None

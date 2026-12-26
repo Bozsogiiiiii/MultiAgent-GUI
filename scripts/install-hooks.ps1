@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Safely merges Claude Mission Control hooks from configs\claude-hooks.json
+    Safely merges Agentorium hooks from configs\claude-hooks.json
     into $env:USERPROFILE\.claude\settings.json using Python stdlib json
     (case-sensitive, so duplicate-case env keys like NO_PROXY / no_proxy are preserved).
 

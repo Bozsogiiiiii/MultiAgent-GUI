@@ -1,4 +1,4 @@
-/* Claude Mission Control — Unified Real-Time UI (Normal | Office 3D | Office 2D) */
+/* Agentorium — Unified Real-Time UI (Normal | Office 3D | Office 2D) */
 (() => {
   'use strict';
 
@@ -594,7 +594,7 @@
         showClaw3dOverlay({
           mode: 'starting',
           title: 'Starting Claw3D 3D Office...',
-          message: 'Booting the live Three.js office viewport and Mission Control bridge.',
+          message: 'Booting the live Three.js office viewport and Agentorium bridge.',
           detail: bridgeNote,
           showStart: true,
           startLabel: 'Starting...',
@@ -616,7 +616,7 @@
     showClaw3dOverlay({
       mode: 'starting',
       title: 'Starting Claw3D 3D Office...',
-      message: 'Launching the Claw3D server and Mission Control WebSocket bridge in the background.',
+      message: 'Launching the Claw3D server and Agentorium WebSocket bridge in the background.',
       detail: `Target: ${state.claw3dUrl}`,
       showStart: true,
       startLabel: 'Starting...',
@@ -726,7 +726,7 @@
       showClaw3dOverlay({
         mode: 'offline',
         title: 'Claw3D 3D Office is offline',
-        message: 'Start the local Claw3D server to explore the full Three.js 3D office inside Mission Control.',
+        message: 'Start the local Claw3D server to explore the full Three.js 3D office inside Agentorium.',
         detail: `http://127.0.0.1:${state.claw3dPort}/office?embed=mc`,
         showStart: true,
         startLabel: 'Start Claw3D 3D Office',
@@ -1836,7 +1836,7 @@
 
     const header = document.createElement('div');
     header.className = 'preset-menu-header';
-    header.textContent = '1-Click Team Launch → Mission Control';
+    header.textContent = '1-Click Team Launch → Agentorium';
     frag.appendChild(header);
 
     for (const preset of TEAM_PRESETS) {
@@ -1919,7 +1919,7 @@
         method: 'POST',
         body: JSON.stringify({
           decision,
-          reason: decision === 'allow' ? 'Approved via Mission Control UI' : 'Denied via Mission Control UI',
+          reason: decision === 'allow' ? 'Approved via Agentorium UI' : 'Denied via Agentorium UI',
         }),
       });
       const existing = state.permissions.get(requestId);
@@ -2060,7 +2060,7 @@
       }
       switchTab('mission');
       const count = (res && typeof res.count === 'number') ? res.count : preset.agents.length;
-      showToast(`Deployed "${preset.name}" (${count} agents) to Mission Control.`, 'success');
+      showToast(`Deployed "${preset.name}" (${count} agents) to Agentorium.`, 'success');
     } catch (err) {
       showToast(`Team deploy failed: ${err.message}`, 'error');
     } finally {

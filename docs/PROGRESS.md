@@ -6,6 +6,12 @@ Ez a fájl dokumentálja, mi készült el, hol tart a projekt jelenleg, milyen s
 
 ---
 
+## Átnevezés: Agentorium (v1.2.0)
+
+- Az app neve Claude Mission Control helyett **Agentorium** (felület, ablakcím, EXE, jelentések, dokumentáció); a fő fül neve „Dashboard”.
+- Változatlan belső azonosítók: `MISSION_CONTROL_*`, `mission_control` MCP szerver, `scripts/mission_mcp.py`, `hooks/mission_hook.py`, `data/mission_state.json`, repó neve.
+- Az új `Agentorium.exe`-t a `scripts/build-desktop-exe.ps1` építi; a régi EXE törölhető, a parancsikont át kell állítani.
+
 ## Állapot-összefoglaló
 
 | Komponens | Állapot | Megjegyzés |

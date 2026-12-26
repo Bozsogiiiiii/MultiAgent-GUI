@@ -18,7 +18,7 @@ if not errorlevel 1 (
     exit /b 0
 )
 
-echo [ERROR] Python not found in PATH. Install Python 3.12+ or use ClaudeMissionControl.exe.
+echo [ERROR] Python not found in PATH. Install Python 3.12+ or use Agentorium.exe.
 pause
 exit /b 1
 

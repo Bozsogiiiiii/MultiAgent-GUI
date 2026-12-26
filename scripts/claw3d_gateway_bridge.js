@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * Mission Control <-> Claw3D Gateway Bridge
+ * Agentorium <-> Claw3D Gateway Bridge
  *
  * Speaks Claw3D's WebSocket gateway protocol v3 on ws://127.0.0.1:18789,
- * mirrors live Mission Control agents/chat/permissions over SSE, and routes
+ * mirrors live Agentorium agents/chat/permissions over SSE, and routes
  * Claw3D chat.send messages to real OpenAI-compatible providers configured in
- * .env and configs/ccr-config.json (with fallback to Mission Control /api/prompt).
+ * .env and configs/ccr-config.json (with fallback to Agentorium /api/prompt).
  *
  * Zero extra npm packages required: resolves `ws` from vendor/claw3d/node_modules/ws.
  */
@@ -64,7 +64,7 @@ const DEFAULT_FALLBACK_AGENT = {
   name: "Project Manager",
   role: "Lead Orchestrator",
   model: "claude-sonnet-4-5",
-  provider: "Mission Control",
+  provider: "Agentorium",
   status: "Waiting",
   worktree: "main",
   worktree_path: REPO_ROOT,
@@ -219,7 +219,7 @@ let mcConnected = false;
 let sseReq = null;
 let sseReconnectTimer = null;
 
-const mcAgents = new Map(); // exact mirror of Mission Control agents
+const mcAgents = new Map(); // exact mirror of Agentorium agents
 const localAgents = new Map(); // fallback agents if MC unreachable during create
 const deletedAgentIds = new Set();
 const agentLastStatus = new Map();
@@ -477,7 +477,7 @@ async function syncMessageToMissionControl(agentId, sender, text) {
       timeoutMs: 4000,
     });
   } catch {
-    // Graceful fallback if endpoint is unavailable or Mission Control is offline.
+    // Graceful fallback if endpoint is unavailable or Agentorium is offline.
   }
 }
 
@@ -489,7 +489,7 @@ function buildSystemPrompt(agent) {
   const worktree = agent.worktree || "main";
   const cwd = agent.worktree_path || mcProjectDir;
   return [
-    `You are ${agent.name || agent.id}, the ${agent.role || "AI team member"} inside Claude Mission Control's 3D office (Claw3D).`,
+    `You are ${agent.name || agent.id}, the ${agent.role || "AI team member"} inside Agentorium's 3D office (Claw3D).`,
     `Active project directory: ${cwd}`,
     `Assigned git worktree/branch: ${worktree}`,
     `Respond concisely and helpfully in-character as ${agent.name || agent.id} (typically 2-5 sentences unless asked for detail).`,
@@ -577,14 +577,14 @@ async function fallbackMissionControlPrompt(agentId, message) {
       if (typeof res.json.message?.text === "string" && res.json.message.text.trim()) {
         return res.json.message.text.trim();
       }
-      return "Your message was routed to Mission Control.";
+      return "Your message was routed to Agentorium.";
     }
   } catch {}
   return null;
 }
 
 // ---------------------------------------------------------------------------
-// Mission Control SSE sync
+// Agentorium SSE sync
 // ---------------------------------------------------------------------------
 
 function seedHistoryFromAgent(agent) {
@@ -1028,7 +1028,7 @@ async function handleMethod(method, params, id) {
       const name = typeof p.name === "string" && p.name.trim() ? p.name.trim() : "New Agent";
       const role = typeof p.role === "string" && p.role.trim() ? p.role.trim() : "Worker";
       const rawModel = typeof p.model === "string" ? p.model.trim() : "";
-      let provider = typeof p.provider === "string" && p.provider.trim() ? p.provider.trim() : "Mission Control";
+      let provider = typeof p.provider === "string" && p.provider.trim() ? p.provider.trim() : "Agentorium";
       let model = rawModel || "claude-sonnet-4-5";
       if (rawModel.includes("/")) {
         const idx = rawModel.indexOf("/");
@@ -1181,7 +1181,7 @@ async function handleMethod(method, params, id) {
     case "cron.add":
     case "cron.run":
     case "cron.remove":
-      return resErr(id, "unsupported_method", `Mission Control bridge does not support ${method}.`);
+      return resErr(id, "unsupported_method", `Agentorium bridge does not support ${method}.`);
 
     case "sessions.list": {
       const models = getModelsList();
@@ -1451,7 +1451,7 @@ function startBridge() {
     }
 
     res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Mission Control Claw3D Gateway Bridge\n");
+    res.end("Agentorium Claw3D Gateway Bridge\n");
   });
 
   const wss = new WebSocketServer({ server: httpServer });
@@ -1580,7 +1580,7 @@ function startBridge() {
 
   httpServer.listen(BRIDGE_PORT, "127.0.0.1", () => {
     console.log(`[mc-bridge] Listening on ws://127.0.0.1:${BRIDGE_PORT} (health: /health)`);
-    console.log(`[mc-bridge] Syncing with Mission Control at ${MISSION_CONTROL_URL}`);
+    console.log(`[mc-bridge] Syncing with Agentorium at ${MISSION_CONTROL_URL}`);
     void fetchInitialMissionControlState();
     connectMissionControlSse();
   });

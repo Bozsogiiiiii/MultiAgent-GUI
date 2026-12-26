@@ -26,4 +26,5 @@ node_modules/
 build/
 dist/
 *.spec
+Agentorium.exe
 ClaudeMissionControl.exe

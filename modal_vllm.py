@@ -1,4 +1,4 @@
-"""Modal Serverless vLLM deployment for Mission Control.
+"""Modal Serverless vLLM deployment for Agentorium.
 
 Serves ``Qwen/Qwen3-Coder-30B-A3B-Instruct`` via an OpenAI-compatible vLLM
 server, tuned for Modal's $30/month free credit (scale-to-zero after 180s idle,

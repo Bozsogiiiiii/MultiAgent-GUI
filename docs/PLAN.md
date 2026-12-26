@@ -1,6 +1,6 @@
-# Claude Mission Control — Fejlesztési terv (Roadmap)
+# Agentorium — Fejlesztési terv (Roadmap)
 
-**Cél:** A **Claude Mission Control** stabil, moduláris, tesztelt és verziókezelt több-agent fejlesztői környezetté alakítása, amelyben több OAuth előfizetés és ingyenes/fizetős API szolgáltató megbízhatóan, költségtudatosan működik együtt — és más AI fejlesztőeszközökkel is zökkenőmentesen továbbfejleszthető.
+**Cél:** Az **Agentorium** stabil, moduláris, tesztelt és verziókezelt több-agent fejlesztői környezetté alakítása, amelyben több OAuth előfizetés és ingyenes/fizetős API szolgáltató megbízhatóan, költségtudatosan működik együtt — és más AI fejlesztőeszközökkel is zökkenőmentesen továbbfejleszthető.
 
 A jelenlegi állapot a [PROGRESS.md](./PROGRESS.md)-ben, a technikai háttér a [TECHNICAL.md](./TECHNICAL.md)-ben található.
 
@@ -14,7 +14,7 @@ A jelenlegi állapot a [PROGRESS.md](./PROGRESS.md)-ben, a technikai háttér a 
 | **P0** | **6 Codex fiók csatlakoztatása** | Több párhuzamos Codex kvóta és nagyobb pool. | `.auth/cliproxy/*` (runtime), `Beállítások → Accounts` | `device` móddal mind a 6 fiók megjelenik az `Accounts` listában és a `/api/settings/models-catalog`-ban. |
 | **P0** | **Stabil alap/fallback routing beállítása** | Jelenleg `openrouter/z-ai/glm-5.3:free` (`429`), `groq/openai/gpt-oss-120b` (`413`) és `nvidia/moonshotai/kimi-k3.1-pro` (hang) szerepel aktív agenteknél. | `data/routing_config.json`, `Beállítások → Routing & Modellek`, agent `⚙ Modell` | Globális és `dev-*` fallbackek `cerebras,qwen-3.8-27b`, `gemini,gemini-3.5-flash-lite`, `nvidia,nvidia/nemotron-3.5-lightning-30b-a3b` vagy 2. Claude fiókra állítva; élő prompt hiba nélkül válaszol. |
 | **P1** | **Egységtesztek az új funkciókra** | Jelenleg a 14 teszt csak a core funkciókat fedi le; refaktorálás előtt védőháló kell. | `tests/test_mission_control.py` (vagy új `tests/test_*.py`) | Tesztek: Beállítások API-k, `pricing`/`pricing_label`, `claude-app-mode` (temp könyvtárakkal), `_stream_claude_once` API error/`result` break (hamis CLI szkripttel), `mission_mcp.py` toolok, `/api/agents/*`, `_is_recent_duplicate_message`. |
-| **P1** | **`server.py` (6327 sor) modularizálása** | Gyorsabb fejlesztés és könnyebb AI-asszisztált karbantartás. | `server.py` → `mc/state.py`, `mc/settings.py`, `mc/ccr.py`, `mc/usage.py`, `mc/claude_app_mode.py`, `mc/http_routes.py` | Viselkedés változatlan; a `create_server(...)` aláírás változatlan (`ClaudeMissionControl.exe` kompatibilitás); minden teszt zöld. |
+| **P1** | **`server.py` (6327 sor) modularizálása** | Gyorsabb fejlesztés és könnyebb AI-asszisztált karbantartás. | `server.py` → `mc/state.py`, `mc/settings.py`, `mc/ccr.py`, `mc/usage.py`, `mc/claude_app_mode.py`, `mc/http_routes.py` | Viselkedés változatlan; a `create_server(...)` aláírás változatlan (`Agentorium.exe` kompatibilitás); minden teszt zöld. |
 | **P1** | **Régi mojibake üzenetek javítása** | A UTF-8 javítás előtti üzenetek `data/mission_state.json`-ban eltorzultak maradtak. | Egyedi egyszeri szkript (`scripts/repair_mojibake.py`) + `data/mission_state.json` mentéssel | `cp1250` → `utf-8` biztonságos visszakódolás, előtte `.bak` mentés, nincs dupla kódolás sérülés. |
 | **P1** | **Agent-to-agent vizualizáció + `Stop` gomb** | Látszódjon a fában, ki kinek delegált MCP-vel, és egy futó prompt leállítható legyen. | `server.py`, `static/app.js`, `static/styles.css`, `static/index.html` | MCP delegálások élő élekkel/activity bejegyzéssel; `POST /api/agents/<id>/stop` és GUI gomb leállítja a `taskkill /T`-vel a futó CLI-t. |
 | **P1** | **`/api/agents/<id>/wait` kiváltása `threading.Condition`-nel** | `0.25s`-os polling helyett azonnali ébredés és alacsonyabb CPU használat. | `server.py` | A `wait_for_agent_reply()` azonnal visszatér, amint az agent elhagyja a `Running` státuszt. |
@@ -34,6 +34,6 @@ A jelenlegi állapot a [PROGRESS.md](./PROGRESS.md)-ben, a technikai háttér a 
 3. **Tesztelés minden kódmódosítás után:**
    - `python -m py_compile server.py hooks\mission_hook.py scripts\sync-ccr-config.py scripts\mission_mcp.py`
    - `node --check static\app.js`
-   - `ClaudeMissionControl.exe` leállítása → `python -m unittest tests/test_mission_control.py` → `ClaudeMissionControl.exe` újraindítása WMI-n keresztül.
+   - `Agentorium.exe` leállítása → `python -m unittest tests/test_mission_control.py` → `Agentorium.exe` újraindítása WMI-n keresztül.
 4. **Titkok védelme:** Soha ne írj nyers API kulcsot, OAuth tokent vagy e-mail címet kódba, logba, tesztbe vagy markdown dokumentációba.
 5. **Dokumentáció naprakészen tartása:** Minden lezárt feladat után frissítsd a [PROGRESS.md](./PROGRESS.md) changelogot és ha változott az architektúra/API, a [TECHNICAL.md](./TECHNICAL.md) / [DOCUMENTATION.md](./DOCUMENTATION.md) fájlokat is.

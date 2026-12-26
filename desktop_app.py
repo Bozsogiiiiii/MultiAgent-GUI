@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Claude Mission Control — Native Windows 11 Desktop Application.
+"""Agentorium — Native Windows 11 Desktop Application.
 
-Wraps the local Mission Control UI inside a native Microsoft Edge WebView2
+Wraps the local Agentorium UI inside a native Microsoft Edge WebView2
 window (via pywebview) with hardware-accelerated WebGL2/Three.js support for
 embedded Claw3D 3D Office and Office 2D views, and cleanly manages local backend
 services (CLIProxyAPI, CCR Router, Claw3D WS bridge, Claw3D 3D Office, and
-Mission Control HTTP server) with zero stray console windows.
+Agentorium HTTP server) with zero stray console windows.
 """
 
 from __future__ import annotations
@@ -41,8 +41,8 @@ if os.name == "nt":
 else:
     winreg = None  # type: ignore[assignment]
 
-APP_USER_MODEL_ID = "ClaudeMissionControl.Desktop.1"
-WINDOW_TITLE = "Claude Mission Control"
+APP_USER_MODEL_ID = "Agentorium.Desktop.1"
+WINDOW_TITLE = "Agentorium"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 DEFAULT_PORT = 8787
 DEFAULT_CLIPROXY_PORT = 8317
@@ -77,7 +77,7 @@ SPLASH_HTML = r"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Claude Mission Control</title>
+  <title>Agentorium</title>
   <style>
     :root {
       color-scheme: dark;
@@ -243,10 +243,10 @@ SPLASH_HTML = r"""<!doctype html>
         <circle cx="42" cy="42" r="2.5" fill="#ecfeff" />
       </svg>
     </div>
-    <h1>Claude Mission Control</h1>
-    <p class="subtitle" id="status-text">Starting Mission Control, Claw3D 3D, CLIProxyAPI &amp; CCR Router...</p>
+    <h1>Agentorium</h1>
+    <p class="subtitle" id="status-text">Starting Agentorium, Claw3D 3D, CLIProxyAPI &amp; CCR Router...</p>
     <div class="pills">
-      <span class="pill" id="pill-mc"><span class="dot"></span>Mission Control</span>
+      <span class="pill" id="pill-mc"><span class="dot"></span>Agentorium</span>
       <span class="pill" id="pill-claw3d"><span class="dot"></span>Claw3D 3D</span>
       <span class="pill" id="pill-cliproxy"><span class="dot"></span>CLIProxyAPI</span>
       <span class="pill" id="pill-ccr"><span class="dot"></span>CCR Router</span>
@@ -411,7 +411,7 @@ def http_get_json(url: str, timeout: float = 1.5) -> tuple[int, Any]:
 
 
 class DesktopServiceManager:
-    """Starts and cleanly shuts down local Mission Control backend services."""
+    """Starts and cleanly shuts down local Agentorium backend services."""
 
     def __init__(
         self,
@@ -689,7 +689,7 @@ class DesktopServiceManager:
     def start_mission_control(self) -> None:
         if is_port_open(self.port):
             self.statuses["mc"] = "ready"
-            self._log(f"Mission Control already listening on port {self.port}.")
+            self._log(f"Agentorium already listening on port {self.port}.")
             return
         server_path = self.repo_root / "server.py"
         if not server_path.is_file():
@@ -723,7 +723,7 @@ class DesktopServiceManager:
         thread.start()
         self.server_thread = thread
         self.statuses["mc"] = "ready"
-        self._log(f"Mission Control HTTP server started in-process on 127.0.0.1:{self.port}.")
+        self._log(f"Agentorium HTTP server started in-process on 127.0.0.1:{self.port}.")
 
     def wait_for_api(self, timeout: float = 10.0) -> bool:
         url = f"http://127.0.0.1:{self.port}/api/state"
@@ -746,8 +746,8 @@ class DesktopServiceManager:
                 except Exception:
                     pass
 
-        # Start Mission Control server immediately for snappy UX
-        notify("Starting Mission Control server...")
+        # Start Agentorium server immediately for snappy UX
+        notify("Starting Agentorium server...")
         self.start_mission_control()
         notify("Starting Claw3D 3D Office, CLIProxyAPI & CCR Router...")
 
@@ -771,7 +771,7 @@ class DesktopServiceManager:
             if remaining > 0:
                 t.join(timeout=remaining)
 
-        notify("Opening Mission Control workspace...")
+        notify("Opening Agentorium workspace...")
         return ready
 
     def shutdown(self) -> None:
@@ -842,8 +842,8 @@ class DesktopServiceManager:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     default_port = int(os.environ.get("PORT", os.environ.get("MISSION_CONTROL_PORT", str(DEFAULT_PORT))) or DEFAULT_PORT)
-    parser = argparse.ArgumentParser(description="Claude Mission Control Native Desktop App")
-    parser.add_argument("--port", type=int, default=default_port, help="Mission Control server port (default: 8787)")
+    parser = argparse.ArgumentParser(description="Agentorium Native Desktop App")
+    parser.add_argument("--port", type=int, default=default_port, help="Agentorium server port (default: 8787)")
     parser.add_argument("--no-router", action="store_true", help="Skip starting CLIProxyAPI and CCR")
     parser.add_argument("--no-claw3d", action="store_true", help="Skip starting Claw3D WS bridge and 3D Office server")
     parser.add_argument(
@@ -907,7 +907,13 @@ def main(argv: list[str] | None = None) -> int:
 
     icon_path = repo_root / "static" / "icon.ico"
     local_app_data = os.environ.get("LOCALAPPDATA") or str(repo_root / ".auth")
-    storage_dir = Path(local_app_data) / "ClaudeMissionControl" / "webview2"
+    storage_dir = Path(local_app_data) / "Agentorium" / "webview2"
+    old_dir = Path(local_app_data) / ("Claude" + "MissionControl")
+    if old_dir.is_dir() and not storage_dir.parent.exists():
+        try:
+            old_dir.rename(storage_dir.parent)
+        except OSError:
+            pass  # in use by an older build: start with a fresh profile
     try:
         storage_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -942,7 +948,7 @@ def main(argv: list[str] | None = None) -> int:
                 target_url = f"http://127.0.0.1:{args.port}"
                 window.load_url(target_url)
             else:
-                err_msg = f"Mission Control did not respond on http://127.0.0.1:{args.port}/api/state within 10s."
+                err_msg = f"Agentorium did not respond on http://127.0.0.1:{args.port}/api/state within 10s."
                 try:
                     window.evaluate_js(f"window.__setError && window.__setError({json.dumps(err_msg)});")
                 except Exception:
