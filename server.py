@@ -32,6 +32,7 @@ from updater import UPDATER
 import applog
 import errorcodes
 import github_auth
+import onboarding
 import reporter
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -88,7 +89,7 @@ UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 MODEL_ERROR_RE = re.compile(
-    r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ hiba \("
+    r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ (?:error|hiba) \("
 )
 DESIGNER_ROOT_ATTR_RE = re.compile(
     r'((?:src|href)=["\'])/(?!designer/|/|api/|static/|office|https?:|data:|#)([^"\']*)',
@@ -221,10 +222,34 @@ def _ensure_mission_mcp_config(agent_id: str) -> Path:
 
 
 def _python_bin() -> str:
-    py_bin = sys.executable or shutil.which("python") or "python"
-    if Path(py_bin).name.lower().startswith("claudemissioncontrol"):
-        py_bin = shutil.which("python") or "python"
-    return py_bin
+    if not getattr(sys, "frozen", False) and sys.executable:
+        return sys.executable
+    return onboarding.python_exe() or "python"
+
+
+def start_setup_services() -> None:
+    proxy_cfg = BASE_DIR / "configs" / "cliproxy-config.yaml"
+    proxy_port = int(os.environ.get("CLIPROXY_PORT", "8317") or "8317")
+    if onboarding.PROXY_EXE.is_file() and proxy_cfg.is_file() and not check_tcp_port("127.0.0.1", proxy_port, timeout=0.25):
+        (BASE_DIR / ".auth" / "cliproxy").mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.Popen(
+                [str(onboarding.PROXY_EXE), "-config", str(proxy_cfg)],
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
+        except OSError as exc:
+            applog.error("setup", f"CLIProxyAPI start failed: {exc}")
+    if _find_ccr_cmd() and onboarding.python_exe():
+        ccr_config = Path.home() / ".claude-code-router" / "config.json"
+        if not ccr_config.exists():
+            ccr_config.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(BASE_DIR / "configs" / "ccr-config.json", ccr_config)
+        result = _sync_and_reload_ccr()
+        applog.info("setup", f"CCR sync: ok={result.get('ok')}")
 
 
 def _claude_command_prefix(claude_bin: str) -> list[str] | None:
@@ -1020,7 +1045,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["z-ai/glm-5.3:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"],
         "builtin": True,
         "pricing": "freemium",
-        "pricing_label": "Ingyenes (:free) / Fizetős",
+        "pricing_label": "Free (:free) / Paid",
     },
     {
         "id": "cerebras",
@@ -1030,7 +1055,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["qwen-3.8-27b", "gpt-oss-120b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "gemini",
@@ -1040,7 +1065,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "groq",
@@ -1050,7 +1075,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "nvidia",
@@ -1060,7 +1085,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["nvidia/nemotron-3.5-lightning-30b-a3b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "opencode_go",
@@ -1070,7 +1095,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["deepseek-v4.1-flash", "qwen3.8-flash"],
         "builtin": True,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "github_models",
@@ -1080,7 +1105,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["openai/gpt-4.1", "openai/gpt-5"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "mistral",
@@ -1090,7 +1115,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["codestral-latest", "mistral-small-latest"],
         "builtin": True,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "modal_vllm",
@@ -1102,7 +1127,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "builtin": True,
         "needs_url": True,
         "pricing": "freemium",
-        "pricing_label": "Saját / Fizetős",
+        "pricing_label": "Self-hosted / Paid",
     },
     {
         "id": "deepseek",
@@ -1112,7 +1137,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["deepseek-chat", "deepseek-reasoner"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "openai",
@@ -1122,7 +1147,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["gpt-5", "gpt-5-mini", "gpt-4.1", "o4-mini"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "anthropic",
@@ -1132,7 +1157,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "xai_api",
@@ -1142,7 +1167,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["grok-3", "grok-3-mini"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "together",
@@ -1152,7 +1177,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "fireworks",
@@ -1162,11 +1187,11 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["accounts/fireworks/models/deepseek-v3"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "custom",
-        "label": "Egyéni (OpenAI-kompatibilis)",
+        "label": "Custom (OpenAI-compatible)",
         "env_key": "",
         "base_url": "",
         "models": [],
@@ -1175,7 +1200,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "needs_models": True,
         "is_custom": True,
         "pricing": "custom",
-        "pricing_label": "Egyéni",
+        "pricing_label": "Custom",
     },
 ]
 _API_CATALOG_MAP = {p["id"]: p for p in API_PROVIDER_CATALOG}
@@ -1196,7 +1221,7 @@ OAUTH_PROVIDERS: list[dict[str, Any]] = [
         "id": "claude",
         "label": "Claude (Anthropic Pro / Max)",
         "short_label": "Claude",
-        "description": "Anthropic OAuth · több fiók round-robin poolban",
+        "description": "Anthropic OAuth · multiple accounts in a round-robin pool",
         "modes": ["browser", "no_browser"],
         "switch_mode": "no_browser",
         "flag": "-claude-login",
@@ -1205,7 +1230,7 @@ OAUTH_PROVIDERS: list[dict[str, Any]] = [
         "id": "codex",
         "label": "ChatGPT / GPT / Codex (OpenAI)",
         "short_label": "ChatGPT / Codex",
-        "description": "OpenAI OAuth · Device Code ajánlott több fiókhoz",
+        "description": "OpenAI OAuth · Device Code recommended for multiple accounts",
         "modes": ["device", "no_browser", "browser"],
         "switch_mode": "device",
         "flag": "-codex-login",
@@ -1787,7 +1812,7 @@ def _disable_claude_desktop_3p_files() -> None:
 def set_claude_app_mode(mode: str) -> dict[str, Any]:
     norm = str(mode or "").strip().lower()
     if norm not in ("native", "ccr_3p"):
-        return {"ok": False, "error": f"Érvénytelen mód: {mode}"}
+        return {"ok": False, "error": f"Invalid mode: {mode}"}
 
     cfg = _load_routing_config()
     cfg["claude_app_mode"] = norm
@@ -1888,7 +1913,7 @@ def build_models_catalog() -> dict[str, Any]:
         if not matched:
             continue
         short_lbl = spec.get("short_label", spec["label"])
-        pool_label = f"{short_lbl} Pool (Round-Robin · {cnt} fiók)"
+        pool_label = f"{short_lbl} Pool (Round-Robin · {cnt} account{'' if cnt == 1 else 's'})"
         options = []
         for m in matched:
             route = f"cliproxy,{m}"
@@ -1940,15 +1965,15 @@ def build_models_catalog() -> dict[str, Any]:
             continue
         disp = str(api.get("custom_label") or api.get("label") or pid)
         api_pricing = str(api.get("pricing") or "custom")
-        api_pricing_label = str(api.get("pricing_label") or "Egyéni")
+        api_pricing_label = str(api.get("pricing_label") or "Custom")
         group_label = f"{disp} (API · {api_pricing_label})"
         options = []
         for m in models:
             route = f"{ccr_name},{m}"
             if str(m).endswith(":free"):
-                m_pricing, m_pricing_label = "free", "Ingyenes"
+                m_pricing, m_pricing_label = "free", "Free"
             elif api_pricing == "freemium":
-                m_pricing, m_pricing_label = "paid", "Fizetős"
+                m_pricing, m_pricing_label = "paid", "Paid"
             else:
                 m_pricing, m_pricing_label = api_pricing, api_pricing_label
             opt = {
@@ -2574,7 +2599,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
             "models": list(spec.get("models") or []),
             "builtin": True,
             "pricing": spec.get("pricing", "custom"),
-            "pricing_label": spec.get("pricing_label", "Egyéni"),
+            "pricing_label": spec.get("pricing_label", "Custom"),
         })
 
     for entry in custom_entries:
@@ -2588,7 +2613,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
         configured_apis.append({
             "entry_id": str(entry.get("id") or ""),
             "provider_id": pid,
-            "label": cat_spec["label"] if cat_spec else str(entry.get("name") or "Egyéni"),
+            "label": cat_spec["label"] if cat_spec else str(entry.get("name") or "Custom"),
             "custom_label": str(entry.get("label") or "").strip(),
             "env_key": env_key,
             "masked": _mask_secret(raw_val) if has_key else "",
@@ -2596,7 +2621,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
             "models": list(entry.get("models") or []),
             "builtin": False,
             "pricing": cat_spec.get("pricing", "custom") if cat_spec else "custom",
-            "pricing_label": cat_spec.get("pricing_label", "Egyéni") if cat_spec else "Egyéni",
+            "pricing_label": cat_spec.get("pricing_label", "Custom") if cat_spec else "Custom",
         })
 
     api_providers = []
@@ -2632,7 +2657,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
                 "needs_models": bool(p.get("needs_models")),
                 "is_custom": bool(p.get("is_custom")),
                 "pricing": p.get("pricing", "custom"),
-                "pricing_label": p.get("pricing_label", "Egyéni"),
+                "pricing_label": p.get("pricing_label", "Custom"),
             }
             for p in API_PROVIDER_CATALOG
         ],
@@ -2740,7 +2765,7 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
         tok = str(meta["token"].get("access_token") or "").strip()
     tier = str(meta.get("rate_limit_tier") or meta.get("organization_type") or "").strip()
     if not tok:
-        return {"status": "error", "tier": tier, "error": "Hiányzó access_token", "meters": []}
+        return {"status": "error", "tier": tier, "error": "Missing access_token", "meters": []}
     req = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
         headers={
@@ -2760,7 +2785,7 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "tier": tier, "error": _sanitize_log_line(str(exc))[:120], "meters": []}
 
     meters: list[dict[str, Any]] = []
-    for key, label in (("five_hour", "5 órás keret"), ("seven_day", "7 napos keret")):
+    for key, label in (("five_hour", "5-hour limit"), ("seven_day", "7-day limit")):
         win = data.get(key)
         if not isinstance(win, dict):
             continue
@@ -2774,14 +2799,14 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
                 "label": label,
                 "used_pct": used_pct,
                 "remaining_pct": rem_pct,
-                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "detail": f"{rem_pct:.0f}% left ({used_pct:.0f}% used)",
                 "resets_at": str(win.get("resets_at") or ""),
             })
     return {
         "status": "ok" if meters else "unsupported",
         "tier": tier,
         "meters": meters,
-        "note": "" if meters else "Nem érkezett kvóta adat.",
+        "note": "" if meters else "No quota data received.",
     }
 
 
@@ -2793,7 +2818,7 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
     tok = str(meta.get("access_token") or tokens_obj.get("access_token") or "").strip()
     acc_id = str(meta.get("account_id") or tokens_obj.get("account_id") or "").strip()
     if not tok:
-        return {"status": "error", "error": "Hiányzó access_token", "meters": []}
+        return {"status": "error", "error": "Missing access_token", "meters": []}
     headers = {
         "Authorization": f"Bearer {tok}",
         "User-Agent": "codex-cli",
@@ -2814,8 +2839,8 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
     rls = data.get("rate_limits") if isinstance(data.get("rate_limits"), dict) else {}
     meters: list[dict[str, Any]] = []
     for win_obj, label in (
-        (rl.get("primary_window") or rls.get("primary"), "5 órás keret"),
-        (rl.get("secondary_window") or rls.get("secondary"), "7 napos keret"),
+        (rl.get("primary_window") or rls.get("primary"), "5-hour limit"),
+        (rl.get("secondary_window") or rls.get("secondary"), "7-day limit"),
     ):
         if not isinstance(win_obj, dict):
             continue
@@ -2828,19 +2853,19 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
                 "label": label,
                 "used_pct": used_pct,
                 "remaining_pct": rem_pct,
-                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "detail": f"{rem_pct:.0f}% left ({used_pct:.0f}% used)",
                 "resets_at": reset_raw,
             })
     tier = str(data.get("plan_type") or "").strip()
     credits_obj = data.get("credits") if isinstance(data.get("credits"), dict) else {}
     balance = credits_obj.get("balance")
-    summary = f"Kredit egyenleg: {balance}" if balance not in (None, "", 0, "0") else ""
+    summary = f"Credit balance: {balance}" if balance not in (None, "", 0, "0") else ""
     return {
         "status": "ok" if meters or summary else "unsupported",
         "tier": tier,
         "summary": summary,
         "meters": meters,
-        "note": "" if (meters or summary) else "Nem érkezett kvóta adat.",
+        "note": "" if (meters or summary) else "No quota data received.",
     }
 
 
@@ -2849,13 +2874,13 @@ def _fetch_oauth_account_usage(acc: dict[str, Any]) -> dict[str, Any]:
     provider = str(acc.get("provider") or "").lower()
     fpath = _find_oauth_token_file(filename)
     if fpath is None:
-        return {"status": "error", "error": "Token fájl nem található", "meters": []}
+        return {"status": "error", "error": "Token file not found", "meters": []}
     try:
         meta = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
         if not isinstance(meta, dict):
             meta = {}
     except (OSError, ValueError, json.JSONDecodeError):
-        return {"status": "error", "error": "Token fájl nem olvasható", "meters": []}
+        return {"status": "error", "error": "Token file is not readable", "meters": []}
 
     if provider == "claude":
         return _fetch_claude_account_usage(meta)
@@ -2865,8 +2890,8 @@ def _fetch_oauth_account_usage(acc: dict[str, Any]) -> dict[str, Any]:
     exp = str(meta.get("expired") or meta.get("expires_at") or "").strip()
     return {
         "status": "unsupported",
-        "note": "Ez a szolgáltató nem ad vissza külső kvóta API-t.",
-        "summary": f"Token lejárat: {exp}" if exp else "",
+        "note": "This provider does not offer an external quota API.",
+        "summary": f"Token expires: {exp}" if exp else "",
         "meters": [],
     }
 
@@ -2895,10 +2920,10 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
         if limit > 0:
             rem_pct = _safe_pct(rem, limit)
             meters.append({
-                "label": "Napi free keret",
+                "label": "Daily free limit",
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem)} / {int(limit)} kérés maradt ({int(used)} használva)",
+                "detail": f"{int(rem)} / {int(limit)} requests left ({int(used)} used)",
                 "resets_at": "",
             })
 
@@ -2907,10 +2932,10 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
     if isinstance(lim, (int, float)) and lim > 0 and isinstance(lim_rem, (int, float)):
         rem_pct = _safe_pct(float(lim_rem), float(lim))
         meters.append({
-            "label": "Kredit limit",
+            "label": "Credit limit",
             "used_pct": round(100.0 - rem_pct, 1),
             "remaining_pct": rem_pct,
-            "detail": f"${lim_rem:.2f} / ${lim:.2f} maradt",
+            "detail": f"${lim_rem:.2f} / ${lim:.2f} left",
             "resets_at": "",
         })
 
@@ -2921,7 +2946,7 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
         total_c = float(cred.get("total_credits") or 0)
         total_u = float(cred.get("total_usage") or 0)
         if total_c > 0:
-            summary_parts.append(f"Kredit: ${max(0.0, total_c - total_u):.2f} / ${total_c:.2f}")
+            summary_parts.append(f"Credits: ${max(0.0, total_c - total_u):.2f} / ${total_c:.2f}")
     except Exception:
         pass
 
@@ -2963,9 +2988,9 @@ def _fetch_cerebras_usage(api_key: str) -> dict[str, Any]:
 
     meters: list[dict[str, Any]] = []
     for rem_k, lim_k, label, unit in (
-        ("x-ratelimit-remaining-requests-day", "x-ratelimit-limit-requests-day", "Napi kérések", "kérés"),
-        ("x-ratelimit-remaining-tokens-day", "x-ratelimit-limit-tokens-day", "Napi tokenek", "token"),
-        ("x-ratelimit-remaining-requests-minute", "x-ratelimit-limit-requests-minute", "Perc kérések", "kérés"),
+        ("x-ratelimit-remaining-requests-day", "x-ratelimit-limit-requests-day", "Daily requests", "requests"),
+        ("x-ratelimit-remaining-tokens-day", "x-ratelimit-limit-tokens-day", "Daily tokens", "tokens"),
+        ("x-ratelimit-remaining-requests-minute", "x-ratelimit-limit-requests-minute", "Requests per minute", "requests"),
     ):
         try:
             rem = float(rl.get(rem_k, ""))
@@ -2978,7 +3003,7 @@ def _fetch_cerebras_usage(api_key: str) -> dict[str, Any]:
                 "label": label,
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt".replace(",", " "),
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} left".replace(",", " "),
                 "resets_at": "",
             })
     return {"status": "ok" if meters else "unsupported", "meters": meters}
@@ -3015,8 +3040,8 @@ def _fetch_groq_usage(api_key: str) -> dict[str, Any]:
 
     meters: list[dict[str, Any]] = []
     for rem_k, lim_k, rst_k, label, unit in (
-        ("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests", "Kérések", "kérés"),
-        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens", "x-ratelimit-reset-tokens", "Token / perc", "token"),
+        ("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests", "Requests", "requests"),
+        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens", "x-ratelimit-reset-tokens", "Tokens / minute", "tokens"),
     ):
         try:
             rem = float(rl.get(rem_k, ""))
@@ -3031,7 +3056,7 @@ def _fetch_groq_usage(api_key: str) -> dict[str, Any]:
                 "label": label,
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt{extra}".replace(",", " "),
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} left{extra}".replace(",", " "),
                 "resets_at": "",
             })
     return {"status": "ok" if meters else "unsupported", "meters": meters}
@@ -3061,7 +3086,7 @@ def _fetch_deepseek_usage(api_key: str) -> dict[str, Any]:
     ]
     return {
         "status": "ok" if parts else "unsupported",
-        "summary": f"Egyenleg: {' · '.join(parts)}" if parts else "",
+        "summary": f"Balance: {' · '.join(parts)}" if parts else "",
         "meters": [],
     }
 
@@ -3071,7 +3096,7 @@ def _fetch_api_provider_usage(api_entry: dict[str, Any]) -> dict[str, Any]:
     env_key = str(api_entry.get("env_key") or "").strip()
     api_key = os.environ.get(env_key, "").strip() if env_key else ""
     if not api_key:
-        return {"status": "unsupported", "meters": [], "note": "Nincs megadva API kulcs."}
+        return {"status": "unsupported", "meters": [], "note": "No API key set."}
     if pid == "openrouter":
         return _fetch_openrouter_usage(api_key)
     if pid == "cerebras":
@@ -3082,7 +3107,7 @@ def _fetch_api_provider_usage(api_entry: dict[str, Any]) -> dict[str, Any]:
         return _fetch_deepseek_usage(api_key)
     return {
         "status": "local_only",
-        "note": "Ez a szolgáltató nem ad külső egyenleg API-t (helyi CCR statisztika alább).",
+        "note": "This provider has no external balance API (local CCR statistics below).",
         "meters": [],
     }
 
@@ -3162,7 +3187,8 @@ class MissionControlState:
         self._save_lock = threading.Lock()
         self._loading = True
         self._save_blocked = False
-        self._active_runs: set[str] = set()
+        # Agent id -> event that is set when the user asks to stop that run.
+        self._active_runs: dict[str, threading.Event] = {}
         self.project_dir: str = str(BASE_DIR)
         self.ui_prefs: dict[str, Any] = {"visual_mode": "normal"}
         self.demo_running: bool = False
@@ -3362,6 +3388,7 @@ class MissionControlState:
         return {
             **{k: v for k, v in agent.items() if k != "_lock"},
             "messages": [dict(m) for m in agent.get("messages", [])],
+            "run_active": agent.get("id") in self._active_runs,
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -4670,7 +4697,7 @@ class MissionControlState:
         with self.lock:
             if target_id in self._active_runs:
                 return False, {"ok": False, "error": "This agent is already running a prompt. Wait for it to finish."}
-            self._active_runs.add(target_id)
+            self._active_runs[target_id] = threading.Event()
             agent = self._clone_agent(self.agents[target_id])
             is_sim_agent = target_id in self.simulated_agents
             demo_active = self.demo_running
@@ -4711,12 +4738,33 @@ class MissionControlState:
             "message": user_msg,
         }
 
+    def stop_agent(self, agent_id: str) -> dict[str, Any] | None:
+        """Ask the agent's current run to stop; the run itself ends the CLI process tree."""
+        with self.lock:
+            if agent_id not in self.agents:
+                return None
+            stop_event = self._active_runs.get(agent_id)
+            if stop_event is None:
+                return {"ok": True, "agent_id": agent_id, "stopped": False}
+            stop_event.set()
+            pending_ids = [
+                rid for rid, perm in self.permissions.items()
+                if perm["status"] == "pending" and perm["agent_id"] == agent_id
+            ]
+        for rid in pending_ids:
+            self.resolve_permission(rid, "deny", "The run was stopped by the user")
+        return {"ok": True, "agent_id": agent_id, "stopped": True}
+
+    def _report_stopped_run(self, agent_id: str, agent_name: str) -> None:
+        self.append_message(agent_id, "system", "Stopped by the user.")
+        self.add_activity("system", f"{agent_name} was stopped by the user.", agent_id=agent_id, agent_name=agent_name)
+
     def _run_prompt_guarded(self, agent_id: str, *args: Any) -> None:
         try:
             self._run_prompt_worker(agent_id, *args)
         except BaseException:
             with self.lock:
-                self._active_runs.discard(agent_id)
+                self._active_runs.pop(agent_id, None)
             self.upsert_agent(agent_id, status="Waiting")
             raise
 
@@ -4768,16 +4816,23 @@ class MissionControlState:
                 "Standing by with next action plan."
             )
 
-        time.sleep(0.35)
-        self.upsert_agent(agent_id, status="Running", last_tool=tool_name)
-        self.append_message(agent_id, "tool", f"▶ {tool_name}: {tool_detail}")
-        self.add_activity("tool", f"{agent_name} invoked {tool_name}: {tool_detail}", agent_id=agent_id, agent_name=agent_name)
-        time.sleep(0.75)
-        self.append_message(agent_id, "agent", reply)
         with self.lock:
-            self._active_runs.discard(agent_id)
+            stop_event = self._active_runs.get(agent_id) or threading.Event()
+        stopped = stop_event.wait(0.35)
+        if not stopped:
+            self.upsert_agent(agent_id, status="Running", last_tool=tool_name)
+            self.append_message(agent_id, "tool", f"▶ {tool_name}: {tool_detail}")
+            self.add_activity("tool", f"{agent_name} invoked {tool_name}: {tool_detail}", agent_id=agent_id, agent_name=agent_name)
+            stopped = stop_event.wait(0.75)
+        if stopped:
+            self._report_stopped_run(agent_id, agent_name)
+        else:
+            self.append_message(agent_id, "agent", reply)
+        with self.lock:
+            self._active_runs.pop(agent_id, None)
         self.upsert_agent(agent_id, status="Waiting", last_tool=tool_name)
-        self.add_activity("prompt", f"{agent_name} replied to prompt.", agent_id=agent_id, agent_name=agent_name)
+        if not stopped:
+            self.add_activity("prompt", f"{agent_name} replied to prompt.", agent_id=agent_id, agent_name=agent_name)
 
     def _is_recent_duplicate_message(self, agent_id: str, sender: str, text: str) -> bool:
         norm = (text or "").strip()
@@ -4814,6 +4869,7 @@ class MissionControlState:
         suppress_error_bubble: bool = False,
         prompt_text: str = "",
         activity: dict[str, bool] | None = None,
+        stop_event: threading.Event | None = None,
     ) -> tuple[int, str, bool, bool, str]:
         stderr_chunks: list[str] = []
         streamed_texts: list[str] = []
@@ -4864,6 +4920,9 @@ class MissionControlState:
 
         def _watch_run() -> None:
             while not finished.wait(0.25):
+                if stop_event is not None and stop_event.is_set():
+                    _terminate_proc(proc)
+                    return
                 limit = max(timeout_seconds, TOOL_IDLE_TIMEOUT_S) if pending_tools else timeout_seconds
                 if time.monotonic() - last_output[0] >= limit:
                     timed_out.set()
@@ -5161,7 +5220,7 @@ class MissionControlState:
             "- `mcp__mission_control__deploy_team` — deploy a full multi-agent harness/team in the Agentorium GUI.",
             "- `mcp__mission_control__send_message_to_agent` — send a task to another GUI agent and optionally wait for its reply.",
             "- `mcp__mission_control__configure_agent` — update an agent's model or Fallback #1/#2/#3 routes.",
-            "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Ingyenes / Fizetős).",
+            "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Free / Paid).",
         ])
         return "\n".join(lines)
 
@@ -5174,6 +5233,8 @@ class MissionControlState:
         cwd: str,
     ) -> None:
         agent_name = agent_snapshot["name"]
+        with self.lock:
+            stop_event = self._active_runs.get(agent_id) or threading.Event()
         session_id = agent_snapshot.get("session_id")
         use_resume = isinstance(session_id, str) and bool(UUID_RE.match(session_id.strip()))
 
@@ -5204,7 +5265,7 @@ class MissionControlState:
                 "Claude CLI was found only as a script shim, which cannot receive prompts safely. Install the native claude executable.",
             )
             with self.lock:
-                self._active_runs.discard(agent_id)
+                self._active_runs.pop(agent_id, None)
             self.upsert_agent(agent_id, status="Waiting")
             return
 
@@ -5249,13 +5310,17 @@ class MissionControlState:
             succeeded = False
             timed_out_final = False
             error_bubble_emitted = False
+            stopped = False
 
             for idx, (ccr_route, route_label) in enumerate(chain):
+                if stop_event.is_set():
+                    stopped = True
+                    break
                 has_next = (idx + 1 < len(chain))
                 attempt_timeout = 120.0 if has_next else 300.0
                 activity: dict[str, bool] = {}
                 if idx > 0:
-                    self.append_message(agent_id, "system", f"⚠ Átváltás Fallback #{idx} modellre: {route_label}")
+                    self.append_message(agent_id, "system", f"⚠ Switching to fallback model #{idx}: {route_label}")
                     self.add_activity("system", f"Fallback #{idx} → {route_label}", agent_id=agent_id, agent_name=agent_name)
                 attempt_base = list(base_cmd)
                 if ccr_route and via_ccr:
@@ -5276,10 +5341,11 @@ class MissionControlState:
                         suppress_error_bubble=has_next,
                         prompt_text=prompt_text,
                         activity=activity,
+                        stop_event=stop_event,
                     )
                     if not has_next and is_api_error and error_summary:
                         error_bubble_emitted = True
-                    if exit_code != 0 and use_resume and idx == 0 and not emitted_reply and not activity.get("tool_used") and not is_api_error and "session" in err.lower():
+                    if exit_code != 0 and use_resume and idx == 0 and not emitted_reply and not activity.get("tool_used") and not is_api_error and not stop_event.is_set() and "session" in err.lower():
                         self.append_message(agent_id, "system", "Previous session expired; retrying fresh session...")
                         exit_code, err, emitted_reply, is_api_error, error_summary = self._stream_claude_once(
                             agent_id,
@@ -5291,17 +5357,21 @@ class MissionControlState:
                             suppress_error_bubble=has_next,
                             prompt_text=prompt_text,
                             activity=activity,
+                            stop_event=stop_event,
                         )
                         if not has_next and is_api_error and error_summary:
                             error_bubble_emitted = True
                 except subprocess.TimeoutExpired:
+                    if stop_event.is_set():
+                        stopped = True
+                        break
                     is_api_error = False
                     error_summary = ""
                     if has_next and not activity.get("tool_used"):
                         self.append_message(
                             agent_id,
                             "system",
-                            f"⚠ {route_label} időtúllépés ({int(attempt_timeout)}s) — tovább a következő fallbackre...",
+                            f"⚠ {route_label} timed out ({int(attempt_timeout)}s) — moving on to the next fallback...",
                         )
                         self.add_activity(
                             "system",
@@ -5313,6 +5383,10 @@ class MissionControlState:
                     self.append_message(agent_id, "system", "Claude CLI prompt timed out: no output from the CLI for too long.")
                     self.add_activity("system", f"{agent_name} prompt timed out.", agent_id=agent_id, agent_name=agent_name)
                     timed_out_final = True
+                    break
+
+                if stop_event.is_set() and not (exit_code == 0 and emitted_reply and not is_api_error):
+                    stopped = True
                     break
 
                 applog.log(
@@ -5339,7 +5413,7 @@ class MissionControlState:
                         self.append_message(
                             agent_id,
                             "system",
-                            f"⚠ {route_label} hiba ({reason}) — váltás a következő fallbackre...",
+                            f"⚠ {route_label} error ({reason}) — switching to the next fallback...",
                         )
                         self.add_activity(
                             "system",
@@ -5351,6 +5425,8 @@ class MissionControlState:
 
             if succeeded:
                 self.add_activity("prompt", f"{agent_name} live reply completed.", agent_id=agent_id, agent_name=agent_name)
+            elif stopped:
+                self._report_stopped_run(agent_id, agent_name)
             elif timed_out_final:
                 pass
             elif is_api_error:
@@ -5378,7 +5454,7 @@ class MissionControlState:
             self.add_activity("system", f"Claude CLI streaming error: {exc}", agent_id=agent_id, agent_name=agent_name)
         finally:
             with self.lock:
-                self._active_runs.discard(agent_id)
+                self._active_runs.pop(agent_id, None)
             self.upsert_agent(agent_id, status="Waiting")
 
     def start_demo(self) -> dict[str, Any]:
@@ -5479,7 +5555,7 @@ class MissionControlState:
         self.broadcast("state_snapshot", self.snapshot())
         self.add_activity(
             "system",
-            "Demo Raj started: Project Manager + 4 specialized subagents spawned.",
+            "Demo Swarm started: Project Manager + 4 specialized subagents spawned.",
             agent_id="pm",
             agent_name="Project Manager",
         )
@@ -5510,7 +5586,7 @@ class MissionControlState:
             if was_running:
                 self.add_activity(
                     "system",
-                    "Demo Raj stopped.",
+                    "Demo Swarm stopped.",
                     agent_id="system",
                     agent_name="System",
                 )
@@ -5704,7 +5780,7 @@ class MissionControlState:
                     return
                 if not step_msg(
                     "pm",
-                    "Demo finished with pending approval timed out. Trigger Demo Raj anytime to retry.",
+                    "Demo finished with pending approval timed out. Trigger Demo Swarm anytime to retry.",
                     status="Waiting",
                     delay=0.4,
                 ):
@@ -5712,7 +5788,7 @@ class MissionControlState:
 
             self.add_activity(
                 "system",
-                f"Demo Raj completed (permission outcome: {decision}).",
+                f"Demo Swarm completed (permission outcome: {decision}).",
                 agent_id="pm",
                 agent_name="Project Manager",
             )
@@ -5738,7 +5814,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if "/api/events" in (self.path or ""):
             return
         status = str(args[1]) if len(args) > 1 else ""
-        polled = ("/api/state", "/api/pool", "/api/update/status", "/api/github/status", "/static/")
+        polled = ("/api/state", "/api/pool", "/api/update/status", "/api/github/status", "/api/onboarding/status", "/static/")
         if not (status in ("200", "304") and any(p in (self.path or "") for p in polled)):
             level = "WARN" if status[:1] in ("4", "5") else "INFO"
             applog.log(level, "http", format % args)
@@ -6202,6 +6278,10 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_json(STATE.refresh_worktrees())
             return
 
+        if path == "/api/onboarding/status":
+            self._send_json(onboarding.status())
+            return
+
         if path == "/api/github/status":
             self._send_json(github_auth.status())
             return
@@ -6273,7 +6353,18 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._reject(HTTPStatus.BAD_REQUEST, f"Invalid JSON body: {exc}")
             return
 
-        if path.startswith(("/api/github/", "/api/log/")):
+        if path.startswith(("/api/github/", "/api/log/", "/api/onboarding/")):
+            if path == "/api/onboarding/install":
+                self._send_json(onboarding.install(str(body.get("component") or "")))
+                return
+            if path == "/api/onboarding/start-services":
+                start_setup_services()
+                self._send_json({"ok": True})
+                return
+            if path == "/api/onboarding/complete":
+                onboarding.set_completed(True)
+                self._send_json({"ok": True})
+                return
             if path == "/api/github/login":
                 self._send_json(github_auth.start())
                 return
@@ -6310,7 +6401,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if path in ("/api/report/preview", "/api/report/send"):
             report = _report_for_message(body)
             if report is None:
-                self._send_json({"ok": False, "error": "A hibaüzenet már nem található."}, status=HTTPStatus.NOT_FOUND)
+                self._send_json({"ok": False, "error": "The error message no longer exists."}, status=HTTPStatus.NOT_FOUND)
                 return
             if path == "/api/report/preview":
                 self._send_json({"ok": True, "report": report, "configured": reporter.configured()})
@@ -6358,6 +6449,15 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/agents":
             agent = STATE.create_agent(body)
             self._send_json({"ok": True, "agent": agent}, status=HTTPStatus.CREATED)
+            return
+
+        if path.startswith("/api/agents/") and path.endswith("/stop"):
+            aid = path[len("/api/agents/"):-len("/stop")].strip("/")
+            result = STATE.stop_agent(aid)
+            if result is None:
+                self._send_json({"ok": False, "error": f"Unknown agent_id: {aid}"}, status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(result)
             return
 
         if path == "/api/project":
@@ -6533,12 +6633,12 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                     None,
                 )
                 if existing is None and not api_key:
-                    self._send_json({"ok": False, "error": "Add meg az API kulcsot!"}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "Enter the API key."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 final_url = base_url or (existing.get("api_base_url", "") if existing else spec.get("base_url", ""))
                 if not final_url.startswith(("http://", "https://")):
-                    self._send_json({"ok": False, "error": "Érvényes http:// vagy https:// Endpoint URL szükséges."}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "A valid http:// or https:// endpoint URL is required."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 if existing is not None and not api_key and _endpoint_changed(str(existing.get("api_base_url") or ""), final_url):
@@ -6547,7 +6647,7 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
                 final_models = models_list or (existing.get("models") if existing else list(spec.get("models") or []))
                 if not final_models:
-                    self._send_json({"ok": False, "error": "Adj meg legalább egy modellnevet."}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "Enter at least one model name."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 if existing is not None:

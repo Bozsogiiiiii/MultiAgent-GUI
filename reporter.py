@@ -42,21 +42,21 @@ def webhook_url() -> str:
 
 def build_report(error: str, model: str, provider: str, version: str, note: str = "") -> str:
     lines = [
-        f"Agentorium v{version} — hibajelentés",
-        f"Rendszer: {sys.platform} {'.'.join(map(str, sys.getwindowsversion()[:3])) if os.name == 'nt' else ''}",
-        f"Modell: {model or 'ismeretlen'}",
-        f"Szolgáltató: {provider or 'ismeretlen'}",
+        f"Agentorium v{version} — error report",
+        f"System: {sys.platform} {'.'.join(map(str, sys.getwindowsversion()[:3])) if os.name == 'nt' else ''}",
+        f"Model: {model or 'unknown'}",
+        f"Provider: {provider or 'unknown'}",
         "",
-        "Hibakód: {code} — {title}".format(**errorcodes.classify(error)),
+        "Error code: {code} — {title}".format(**errorcodes.classify(error)),
         "",
-        "Hiba:",
+        "Error:",
         redact(error.strip())[:1000],
     ]
     if note.strip():
-        lines += ["", "Megjegyzés:", redact(note.strip())[:500]]
+        lines += ["", "Note:", redact(note.strip())[:500]]
     problems = applog.recent_problems(8)
     if problems:
-        lines += ["", "Utolsó naplózott hibák:", *problems]
+        lines += ["", "Last logged errors:", *problems]
     return redact("\n".join(lines))
 
 
@@ -65,8 +65,8 @@ def configured() -> bool:
 
 
 def _create_issue(token: str, report: str) -> str:
-    code = next((ln.split(": ", 1)[1] for ln in report.splitlines() if ln.startswith("Hibakód: ")), "ismeretlen")
-    payload = {"title": f"[hibajelentés] {code}"[:120], "body": "```\n" + report.replace("```", "'''") + "\n```"}
+    code = next((ln.split(": ", 1)[1] for ln in report.splitlines() if ln.startswith("Error code: ")), "unknown")
+    payload = {"title": f"[error report] {code}"[:120], "body": "```\n" + report.replace("```", "'''") + "\n```"}
     req = urllib.request.Request(
         f"{API_ROOT}/issues",
         data=json.dumps(payload).encode("utf-8"),
@@ -97,7 +97,7 @@ def submit(report: str) -> dict[str, Any]:
     global _last_sent
     with _lock:
         if time.monotonic() - _last_sent < MIN_SECONDS_BETWEEN and _last_sent:
-            return {"ok": False, "error": "Várj pár másodpercet a következő jelentés előtt."}
+            return {"ok": False, "error": "Wait a few seconds before sending another report."}
         _last_sent = time.monotonic()
 
     report_id = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
@@ -110,7 +110,7 @@ def submit(report: str) -> dict[str, Any]:
             link = _create_issue(token, report)
             applog.info("report", f"Report {report_id} filed as a GitHub issue.")
             return {"ok": True, "delivered": True, "url": link,
-                    "message": "Jelentés elküldve a fejlesztőnek. Köszönjük!"}
+                    "message": "Report sent to the developer. Thank you!"}
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             applog.warn("report", f"GitHub issue failed: {exc}")
 
@@ -118,8 +118,8 @@ def submit(report: str) -> dict[str, Any]:
     if url:
         try:
             _post(url, report)
-            return {"ok": True, "delivered": True, "message": "Jelentés elküldve a fejlesztőnek. Köszönjük!"}
+            return {"ok": True, "delivered": True, "message": "Report sent to the developer. Thank you!"}
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             applog.warn("report", "Webhook delivery failed.")
     return {"ok": True, "delivered": False, "report": report,
-            "message": "A küldés nem sikerült; a jelentés helyben mentve. Másold ki és küldd el a fejlesztőnek."}
+            "message": "Sending failed; the report was saved locally. Copy it and send it to the developer."}

@@ -88,14 +88,14 @@ def _github_get(url: str, accept: str) -> bytes:
                 pass
         if exc.code in (401, 403, 404):
             raise RuntimeError(
-                f"A GitHub elutasította a kérést (HTTP {exc.code}). Privát repó esetén "
-                "GITHUB_UPDATE_TOKEN kell a .env fájlba (csak olvasási jog)."
+                f"GitHub rejected the request (HTTP {exc.code}). For a private repository, "
+                "add GITHUB_UPDATE_TOKEN to the .env file (read-only access)."
             ) from None
-        raise RuntimeError(f"GitHub hiba: HTTP {exc.code}") from None
+        raise RuntimeError(f"GitHub error: HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise RuntimeError(f"Nem érhető el a GitHub: {getattr(exc, 'reason', exc)}") from None
+        raise RuntimeError(f"GitHub is unreachable: {getattr(exc, 'reason', exc)}") from None
     if len(body) > MAX_ZIP_BYTES:
-        raise RuntimeError("A letöltött csomag túl nagy.")
+        raise RuntimeError("The downloaded package is too large.")
     return body
 
 
@@ -117,7 +117,7 @@ def _git(*args: str, timeout: float = 90) -> str:
     )
     if res.returncode != 0:
         lines = (res.stderr or res.stdout or "").strip().splitlines()
-        raise RuntimeError(f"git {args[0]} sikertelen: {lines[-1] if lines else res.returncode}")
+        raise RuntimeError(f"git {args[0]} failed: {lines[-1] if lines else res.returncode}")
     return res.stdout.strip()
 
 
@@ -128,14 +128,14 @@ def install_mode() -> str:
 def _validate_tree(root: Path) -> None:
     for rel in ("server.py", "updater.py", "VERSION", "static/index.html", "static/app.js"):
         if not (root / rel).is_file():
-            raise RuntimeError(f"Hibás frissítés: hiányzik a(z) {rel}")
-    for rel in ("server.py", "updater.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
+            raise RuntimeError(f"Invalid update: {rel} is missing")
+    for rel in ("server.py", "updater.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "onboarding.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
         path = root / rel
         if path.is_file():
             try:
                 compile(path.read_bytes(), rel, "exec")
             except (SyntaxError, ValueError) as exc:
-                raise RuntimeError(f"Hibás frissítés: {rel} nem fordítható ({exc})") from None
+                raise RuntimeError(f"Invalid update: {rel} does not compile ({exc})") from None
 
 
 def _exe_fingerprint() -> list[bytes]:
@@ -150,9 +150,9 @@ def _exe_fingerprint() -> list[bytes]:
 
 def _install_git() -> None:
     if _git("rev-parse", "--abbrev-ref", "HEAD") != BRANCH:
-        raise RuntimeError(f"A git másolat nem a(z) {BRANCH} ágon van — frissíts kézzel.")
+        raise RuntimeError(f"The git checkout is not on the {BRANCH} branch — update manually.")
     if _git("status", "--porcelain", "--untracked-files=no"):
-        raise RuntimeError("Helyi, nem commitolt módosítások vannak — a frissítés nem írja felül őket.")
+        raise RuntimeError("There are uncommitted local changes — the update will not overwrite them.")
     old_head = _git("rev-parse", "HEAD")
     _git("fetch", "--quiet", "origin", BRANCH)
     _git("merge", "--ff-only", f"origin/{BRANCH}")
@@ -166,13 +166,13 @@ def _install_git() -> None:
 def _extract_zip(archive: Path, staging: Path) -> None:
     with zipfile.ZipFile(archive) as zf:
         if sum(i.file_size for i in zf.infolist()) > MAX_ZIP_BYTES:
-            raise RuntimeError("A kicsomagolt csomag túl nagy.")
+            raise RuntimeError("The extracted package is too large.")
         for info in zf.infolist():
             parts = PurePosixPath(info.filename.replace("\\", "/")).parts[1:]
             if info.is_dir() or not parts:
                 continue
             if any(p == ".." or ":" in p or p.startswith("/") for p in parts):
-                raise RuntimeError("Hibás frissítés: nem biztonságos útvonal a csomagban.")
+                raise RuntimeError("Invalid update: unsafe path in the package.")
             target = staging.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(zf.read(info))
@@ -308,7 +308,7 @@ def _install_zip() -> None:
     try:
         _extract_zip(archive, staging)
     except zipfile.BadZipFile:
-        raise RuntimeError("Sérült letöltés (hibás ZIP).") from None
+        raise RuntimeError("Corrupted download (invalid ZIP).") from None
     _validate_tree(staging)
     _apply_staged(staging, WORK_DIR / "backup")
     shutil.rmtree(staging, ignore_errors=True)
@@ -439,7 +439,7 @@ class UpdateManager:
         return self.payload()
 
     def _check_locked(self) -> bool:
-        self._set(state="checking", message="Frissítés keresése…")
+        self._set(state="checking", message="Checking for updates…")
         try:
             if install_mode() == "git":
                 _git("fetch", "--quiet", "origin", BRANCH)
@@ -448,7 +448,7 @@ class UpdateManager:
                 raw = _github_get(f"{API_ROOT}/contents/VERSION?ref={BRANCH}", "application/vnd.github.raw+json")
                 latest = raw.decode("utf-8", errors="replace").strip()
             if not VERSION_RE.match(latest):
-                raise RuntimeError("A távoli VERSION fájl hibás.")
+                raise RuntimeError("The remote VERSION file is invalid.")
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
             self._set(state="error", message=str(exc), last_checked=_now())
             return False
@@ -458,7 +458,7 @@ class UpdateManager:
             latest_version=latest,
             update_available=newer,
             last_checked=_now(),
-            message=f"Új verzió érhető el: v{latest}" if newer else "A legfrissebb verziót használod.",
+            message=f"New version available: v{latest}" if newer else "You are using the latest version.",
         )
         return newer
 
@@ -470,7 +470,7 @@ class UpdateManager:
             if not self._check_locked():
                 return self.payload()
             latest = self.status["latest_version"]
-            self._set(state="installing", message=f"v{latest} letöltése és telepítése…")
+            self._set(state="installing", message=f"Downloading and installing v{latest}…")
             before = _exe_fingerprint()
             try:
                 if install_mode() == "git":
@@ -478,12 +478,12 @@ class UpdateManager:
                 else:
                     _install_zip()
                 if version_key(read_local_version()) < version_key(latest):
-                    raise RuntimeError("A letöltött csomag régebbi a vártnál.")
+                    raise RuntimeError("The downloaded package is older than expected.")
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 self._set(state="error", message=str(exc))
                 return self.payload()
             rebuild = before != _exe_fingerprint() and any((BASE_DIR / name).is_file() for name in ("Agentorium.exe", "Claude" "MissionControl.exe"))
-            self._set(state="restarting", message=f"v{latest} telepítve, újraindítás…", update_available=False)
+            self._set(state="restarting", message=f"v{latest} installed, restarting…", update_available=False)
             restarting = True
             threading.Timer(1.5, self._restart, args=(rebuild,)).start()
             return self.payload()
@@ -507,7 +507,7 @@ class UpdateManager:
                 self._server_shutdown()
         except Exception as exc:
             self.exit_code = 0
-            self._set(state="error", message=f"Telepítve, de indítsd újra kézzel: {exc}")
+            self._set(state="error", message=f"Installed, but restart manually: {exc}")
             self._work.release()
 
     def start(self, busy_check: Callable[[], bool], server_shutdown: Callable[[], None]) -> None:
@@ -545,7 +545,7 @@ class UpdateManager:
         if not newer or not cfg["auto_update"]:
             return True
         if not startup and self._busy_check():
-            self._set(message=f"v{latest} elérhető — a telepítés vár, amíg az agentek dolgoznak.")
+            self._set(message=f"v{latest} is available — installation is waiting while agents are working.")
             return False
         self.install()
         return True
