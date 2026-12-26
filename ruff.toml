@@ -1,0 +1,6 @@
+target-version = "py312"
+extend-exclude = ["static", "vendor"]
+
+[lint]
+# Syntax errors and Pyflakes: real mistakes only, no style rules.
+select = ["E9", "F"]
