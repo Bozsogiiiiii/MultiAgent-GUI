@@ -1,19 +1,10 @@
 #!/usr/bin/env python3
-"""Agentorium — Two-Way Orchestrator Server (Python 3.12 stdlib only).
-
-Serves:
-  - Agentorium UI (/)
-  - Pixel Office (/office)
-  - Agent Designer (/designer)
-  - Static assets (/static/<path>)
-  - REST + SSE API (/api/*) for live hooks, two-way PermissionRequests,
-    prompts, Git worktrees, provider pool status, and interactive Demo Swarm.
-"""
 
 from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import ipaddress
 import json
 import mimetypes
 import os
@@ -41,6 +32,7 @@ from updater import UPDATER
 import applog
 import errorcodes
 import github_auth
+import onboarding
 import reporter
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,6 +42,8 @@ STATE_FILE = DATA_DIR / "mission_state.json"
 VALID_VISUAL_MODES = ("normal", "office3d", "office2d")
 PERSIST_MAX_MESSAGES = 80
 PERSIST_MAX_ACTIVITIES = 150
+TOOL_IDLE_TIMEOUT_S = 1800.0
+MISSION_ROSTER_MAX_CHARS = 10000
 DESIGNER_DIST_DIR = BASE_DIR / "vendor" / "agent-architecture" / "dist"
 DESIGNER_SRC_DIR = BASE_DIR / "vendor" / "agent-architecture"
 CLAW3D_DIR = BASE_DIR / "vendor" / "claw3d"
@@ -64,7 +58,6 @@ _CLAW3D_PROC: subprocess.Popen[bytes] | None = None
 _CLAW3D_BRIDGE_PROC: subprocess.Popen[bytes] | None = None
 _MC_SERVER_PORT: int | None = None
 
-# Ensure consistent MIME types across Windows/Linux registries
 EXTRA_MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
@@ -95,9 +88,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-# System chat messages that describe a failed model call (they get a report button).
 MODEL_ERROR_RE = re.compile(
-    r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ hiba \("
+    r"Claude CLI (?:error|returned exit code|streaming error|prompt timed out)|Failed to launch Claude CLI|⚠ .+ (?:error|hiba) \("
 )
 DESIGNER_ROOT_ATTR_RE = re.compile(
     r'((?:src|href)=["\'])/(?!designer/|/|api/|static/|office|https?:|data:|#)([^"\']*)',
@@ -110,6 +102,23 @@ STATIC_EXTS = {
 
 _DOTENV_LOADED_KEYS: set[str] = set()
 _ENV_LOCK = threading.Lock()
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_json(value: Any, depth: int = 0) -> Any:
+    if depth > 100:
+        raise ValueError("JSON is nested too deeply")
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if isinstance(value, list):
+        return [_clean_json(item, depth + 1) for item in value]
+    if isinstance(value, dict):
+        return {_clean_json(k, depth + 1): _clean_json(v, depth + 1) for k, v in value.items()}
+    return value
+
+
+def _has_control_chars(value: str) -> bool:
+    return bool(_CONTROL_CHARS_RE.search(value))
 
 
 def utc_now_iso() -> str:
@@ -126,12 +135,11 @@ def slugify(text: str, fallback: str = "agent") -> str:
 
 
 def load_dotenv(path: Path = ENV_FILE) -> None:
-    """Load key=value pairs from .env without overriding real process env vars."""
     with _ENV_LOCK:
         if not path.is_file():
             return
         try:
-            content = path.read_text(encoding="utf-8", errors="replace")
+            content = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             return
         seen_keys: set[str] = set()
@@ -150,12 +158,13 @@ def load_dotenv(path: Path = ENV_FILE) -> None:
                 continue
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                 val = val[1:-1]
+            if _has_control_chars(val.replace("\t", "")):
+                applog.error("env", f"Skipped {key}: the value contains control characters.")
+                continue
             seen_keys.add(key)
-            # Never override pre-existing real env vars; allow refreshing keys from .env
             if key not in os.environ or key in _DOTENV_LOADED_KEYS:
                 os.environ[key] = val
                 _DOTENV_LOADED_KEYS.add(key)
-        # Clear keys that were removed from .env (only ones we loaded from .env)
         for stale in list(_DOTENV_LOADED_KEYS - seen_keys):
             os.environ.pop(stale, None)
             _DOTENV_LOADED_KEYS.discard(stale)
@@ -193,9 +202,7 @@ def _ensure_mission_mcp_config(agent_id: str) -> Path:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     safe_id = slugify(agent_id, fallback="pm")
     cfg_path = DATA_DIR / f"mcp_config_{safe_id}.json"
-    py_bin = sys.executable or shutil.which("python") or "python"
-    if Path(py_bin).name.lower().startswith("claudemissioncontrol"):
-        py_bin = shutil.which("python") or "python"
+    py_bin = _python_bin()
     mcp_script = BASE_DIR / "scripts" / "mission_mcp.py"
     cfg = {
         "mcpServers": {
@@ -212,6 +219,47 @@ def _ensure_mission_mcp_config(agent_id: str) -> Path:
     }
     _atomic_write_json(cfg_path, cfg)
     return cfg_path
+
+
+def _python_bin() -> str:
+    if not getattr(sys, "frozen", False) and sys.executable:
+        return sys.executable
+    return onboarding.python_exe() or "python"
+
+
+def start_setup_services() -> None:
+    proxy_cfg = BASE_DIR / "configs" / "cliproxy-config.yaml"
+    proxy_port = int(os.environ.get("CLIPROXY_PORT", "8317") or "8317")
+    if onboarding.PROXY_EXE.is_file() and proxy_cfg.is_file() and not check_tcp_port("127.0.0.1", proxy_port, timeout=0.25):
+        (BASE_DIR / ".auth" / "cliproxy").mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.Popen(
+                [str(onboarding.PROXY_EXE), "-config", str(proxy_cfg)],
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
+        except OSError as exc:
+            applog.error("setup", f"CLIProxyAPI start failed: {exc}")
+    if _find_ccr_cmd() and onboarding.python_exe():
+        ccr_config = Path.home() / ".claude-code-router" / "config.json"
+        if not ccr_config.exists():
+            ccr_config.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(BASE_DIR / "configs" / "ccr-config.json", ccr_config)
+        result = _sync_and_reload_ccr()
+        applog.info("setup", f"CCR sync: ok={result.get('ok')}")
+
+
+def _claude_command_prefix(claude_bin: str) -> list[str] | None:
+    if os.name != "nt" or claude_bin.lower().endswith(".exe"):
+        return [claude_bin]
+    cli_js = Path(claude_bin).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+    node = shutil.which("node.exe")
+    if node and cli_js.is_file():
+        return [node, str(cli_js)]
+    return None
 
 
 def find_claude_cli() -> str | None:
@@ -393,7 +441,6 @@ atexit.register(stop_claw3d_process)
 
 
 def ensure_claw3d_bridge_running(wait_seconds: float = 3.0) -> tuple[bool, dict[str, Any]]:
-    """Ensure the Agentorium <-> Claw3D WS gateway bridge is running."""
     global _CLAW3D_BRIDGE_PROC
     bridge_port = _claw3d_bridge_port()
     if check_tcp_port("127.0.0.1", bridge_port, timeout=0.3):
@@ -486,7 +533,6 @@ def start_claw3d_server(wait_seconds: float = 4.0) -> tuple[bool, dict[str, Any]
     port = int(status["port"])
     bridge_port = int(status["bridge_port"])
     with _CLAW3D_LOCK:
-        # Double-check after acquiring lock
         if _CLAW3D_PROC is not None and _CLAW3D_PROC.poll() is None:
             pass
         else:
@@ -865,7 +911,6 @@ _CCR_PROVIDER_LABELS = {
 
 
 def decode_ccr_model(raw_model: str) -> tuple[str, str]:
-    """Decode CCR hex-encoded model IDs (e.g. anthropic/claude-ccr-h...) into (model, provider)."""
     s = (raw_model or "").strip()
     if not s:
         return ("claude-sonnet-4-5", "Claude Desktop")
@@ -891,7 +936,6 @@ def decode_ccr_model(raw_model: str) -> tuple[str, str]:
 
 
 def _claude_desktop_session_roots() -> list[Path]:
-    """Return existing Claude Desktop local-agent-mode-sessions directories."""
     override = (os.environ.get("CLAUDE_DESKTOP_SESSIONS_DIR") or "").strip()
     if override:
         p = Path(override).expanduser()
@@ -1001,7 +1045,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["z-ai/glm-5.3:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free"],
         "builtin": True,
         "pricing": "freemium",
-        "pricing_label": "Ingyenes (:free) / Fizetős",
+        "pricing_label": "Free (:free) / Paid",
     },
     {
         "id": "cerebras",
@@ -1011,7 +1055,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["qwen-3.8-27b", "gpt-oss-120b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "gemini",
@@ -1021,7 +1065,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "groq",
@@ -1031,7 +1075,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "nvidia",
@@ -1041,7 +1085,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["nvidia/nemotron-3.5-lightning-30b-a3b"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "opencode_go",
@@ -1051,7 +1095,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["deepseek-v4.1-flash", "qwen3.8-flash"],
         "builtin": True,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "github_models",
@@ -1061,7 +1105,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["openai/gpt-4.1", "openai/gpt-5"],
         "builtin": True,
         "pricing": "free",
-        "pricing_label": "Ingyenes",
+        "pricing_label": "Free",
     },
     {
         "id": "mistral",
@@ -1071,7 +1115,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["codestral-latest", "mistral-small-latest"],
         "builtin": True,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "modal_vllm",
@@ -1083,7 +1127,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "builtin": True,
         "needs_url": True,
         "pricing": "freemium",
-        "pricing_label": "Saját / Fizetős",
+        "pricing_label": "Self-hosted / Paid",
     },
     {
         "id": "deepseek",
@@ -1093,7 +1137,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["deepseek-chat", "deepseek-reasoner"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "openai",
@@ -1103,7 +1147,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["gpt-5", "gpt-5-mini", "gpt-4.1", "o4-mini"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "anthropic",
@@ -1113,7 +1157,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "xai_api",
@@ -1123,7 +1167,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["grok-3", "grok-3-mini"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "together",
@@ -1133,7 +1177,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "fireworks",
@@ -1143,11 +1187,11 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "models": ["accounts/fireworks/models/deepseek-v3"],
         "builtin": False,
         "pricing": "paid",
-        "pricing_label": "Fizetős",
+        "pricing_label": "Paid",
     },
     {
         "id": "custom",
-        "label": "Egyéni (OpenAI-kompatibilis)",
+        "label": "Custom (OpenAI-compatible)",
         "env_key": "",
         "base_url": "",
         "models": [],
@@ -1156,7 +1200,7 @@ API_PROVIDER_CATALOG: list[dict[str, Any]] = [
         "needs_models": True,
         "is_custom": True,
         "pricing": "custom",
-        "pricing_label": "Egyéni",
+        "pricing_label": "Custom",
     },
 ]
 _API_CATALOG_MAP = {p["id"]: p for p in API_PROVIDER_CATALOG}
@@ -1177,7 +1221,7 @@ OAUTH_PROVIDERS: list[dict[str, Any]] = [
         "id": "claude",
         "label": "Claude (Anthropic Pro / Max)",
         "short_label": "Claude",
-        "description": "Anthropic OAuth · több fiók round-robin poolban",
+        "description": "Anthropic OAuth · multiple accounts in a round-robin pool",
         "modes": ["browser", "no_browser"],
         "switch_mode": "no_browser",
         "flag": "-claude-login",
@@ -1186,7 +1230,7 @@ OAUTH_PROVIDERS: list[dict[str, Any]] = [
         "id": "codex",
         "label": "ChatGPT / GPT / Codex (OpenAI)",
         "short_label": "ChatGPT / Codex",
-        "description": "OpenAI OAuth · Device Code ajánlott több fiókhoz",
+        "description": "OpenAI OAuth · Device Code recommended for multiple accounts",
         "modes": ["device", "no_browser", "browser"],
         "switch_mode": "device",
         "flag": "-codex-login",
@@ -1285,19 +1329,24 @@ def _mask_secret(val: str) -> str:
     return f"{s[:4]}••••••{s[-4:]}"
 
 
+def _default_agent_name(agent_id: str) -> str:
+    if re.fullmatch(r"(?=.*\d)[0-9a-f]{8,}(-[0-9a-f]+)*", agent_id, re.IGNORECASE):
+        return f"Subagent {agent_id[:4]}"
+    return agent_id.replace("-", " ").title()
+
+
 def _update_dotenv_file(
     updates: dict[str, str],
     clear_keys: list[str],
     path: Path = ENV_FILE,
 ) -> dict[str, Any]:
-    """Safely update/append/clear allowed keys in .env preserving comments and unrelated entries."""
     clean_updates: dict[str, str] = {}
     for k, v in (updates or {}).items():
         key = str(k or "").strip()
         if not _is_allowed_env_key(key):
             continue
         val = str(v or "").strip()
-        if val:
+        if val and len(val.splitlines()) == 1 and not _has_control_chars(val):
             clean_updates[key] = val
 
     clean_clears = {
@@ -1314,7 +1363,7 @@ def _update_dotenv_file(
         existing_lines: list[str] = []
         if path.is_file():
             try:
-                existing_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                existing_lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
             except OSError:
                 existing_lines = []
 
@@ -1388,8 +1437,11 @@ _META_FILE_LOCK = threading.Lock()
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
+    try:
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="replace")
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def _load_account_labels() -> dict[str, str]:
@@ -1453,6 +1505,14 @@ def _save_custom_api_providers(data: dict[str, Any]) -> None:
         })
 
 
+def _endpoint_changed(old_url: str, new_url: str) -> bool:
+    old = urlparse(old_url)
+    new = urlparse(new_url)
+    if old.netloc.lower() != new.netloc.lower():
+        return True
+    return old.scheme.lower() == "https" and new.scheme.lower() != "https"
+
+
 def _cliproxy_auth_dirs() -> list[Path]:
     return [
         BASE_DIR / ".auth" / "cliproxy",
@@ -1461,11 +1521,10 @@ def _cliproxy_auth_dirs() -> list[Path]:
 
 
 _ACCOUNT_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
-_DATED_CLAUDE_RE = re.compile(r"^(?:[^/]+/)?claude-.*-202[45]\d{4}$", re.IGNORECASE)
+_DATED_CLAUDE_RE = re.compile(r"^(?:[^/]+/)?claude-.*-202\d{5}$", re.IGNORECASE)
 
 
 def _ensure_account_prefix(fpath: Path, meta: dict[str, Any]) -> str:
-    """Ensure CLIProxyAPI OAuth token JSON has a stable 'prefix' for per-account routing."""
     import hashlib
 
     existing = str(meta.get("prefix") or "").strip().lower()
@@ -1479,6 +1538,8 @@ def _ensure_account_prefix(fpath: Path, meta: dict[str, Any]) -> str:
     else:
         prefix = f"acct-{hashlib.sha1(fpath.name.encode('utf-8')).hexdigest()[:8]}"
 
+    if not meta:
+        return prefix
     updated = dict(meta)
     updated["prefix"] = prefix
     try:
@@ -1510,7 +1571,6 @@ def _load_routing_config() -> dict[str, str]:
                     return defaults
             except (OSError, ValueError, json.JSONDecodeError):
                 pass
-    # Fallback to live CCR SQLite Router values if routing_config.json doesn't exist yet
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
@@ -1572,7 +1632,6 @@ _CCR_SETTINGS_ENV_KEYS = (
 
 
 def _get_ccr_gateway_api_key() -> str:
-    """Return the local CCR gateway API key from config.sqlite or env. Never log/expose."""
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         db_path = Path(appdata) / "claude-code-router" / "config.sqlite"
@@ -1613,7 +1672,6 @@ def _is_claude_desktop_running() -> bool:
 
 
 def get_claude_app_mode_status() -> dict[str, Any]:
-    """Inspect whether regular Claude Desktop & CLI are in native mode or routed via CCR."""
     ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
     localappdata = os.environ.get("LOCALAPPDATA", "")
     claude_desktop_3p = False
@@ -1652,6 +1710,15 @@ def get_claude_app_mode_status() -> dict[str, Any]:
     }
 
 
+def _points_at_ccr(url: Any) -> bool:
+    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
+    try:
+        parsed = urlparse(str(url or "").strip())
+        return parsed.hostname in ("127.0.0.1", "localhost", "::1") and parsed.port == ccr_port
+    except ValueError:
+        return False
+
+
 def _strip_ccr_from_claude_settings_dict(data: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     changed = False
     helper = data.get("apiKeyHelper")
@@ -1662,47 +1729,42 @@ def _strip_ccr_from_claude_settings_dict(data: dict[str, Any]) -> tuple[dict[str
             changed = True
     env_map = data.get("env")
     if isinstance(env_map, dict):
+        foreign_base = False
         for k in _CCR_SETTINGS_ENV_KEYS:
-            if k in env_map:
+            if not k.endswith("_BASE_URL") or k not in env_map:
+                continue
+            if _points_at_ccr(env_map[k]):
                 env_map.pop(k, None)
                 changed = True
-        for k in ("NO_PROXY", "no_proxy"):
-            if str(env_map.get(k) or "").strip() == "127.0.0.1,localhost,::1":
-                env_map.pop(k, None)
-                changed = True
-        if not env_map:
+            else:
+                foreign_base = True
+        if changed and not foreign_base:
+            for k in _CCR_SETTINGS_ENV_KEYS:
+                if k.startswith("CLAUDE_CODE_") and k in env_map:
+                    env_map.pop(k, None)
+            for k in ("NO_PROXY", "no_proxy"):
+                if str(env_map.get(k) or "").strip() == "127.0.0.1,localhost,::1":
+                    env_map.pop(k, None)
+        if changed and not env_map:
             data.pop("env", None)
-            changed = True
     return data, changed
 
 
 def _clean_claude_settings_to_native() -> None:
-    """Remove CCR gateway overrides from ~/.claude/settings.json while preserving ALL hooks & user keys."""
-    claude_dir = Path.home() / ".claude"
-    settings_path = claude_dir / "settings.json"
-    orig_path = claude_dir / "settings.json.ccr-original"
-    cleaned_settings: dict[str, Any] | None = None
-
-    if settings_path.is_file():
-        try:
-            raw = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(raw, dict):
-                cleaned_settings, changed = _strip_ccr_from_claude_settings_dict(dict(raw))
-                if changed:
-                    _atomic_write_json(settings_path, cleaned_settings)
-        except Exception:
-            cleaned_settings = None
-
-    # Keep CCR's original backup in sync so future CCR restores never drop newer hooks (SessionStart/UserPromptSubmit)
-    if orig_path.is_file() and isinstance(cleaned_settings, dict):
-        try:
-            _atomic_write_json(orig_path, cleaned_settings)
-        except Exception:
-            pass
+    settings_path = Path.home() / ".claude" / "settings.json"
+    if not settings_path.is_file():
+        return
+    try:
+        raw = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(raw, dict):
+            cleaned_settings, changed = _strip_ccr_from_claude_settings_dict(dict(raw))
+            if changed:
+                _atomic_write_json(settings_path, cleaned_settings)
+    except Exception:
+        pass
 
 
 def _disable_claude_desktop_3p_files() -> None:
-    """Remove CCR 3P gateway pointers from Claude Desktop & CCR takeover metadata."""
     localappdata = os.environ.get("LOCALAPPDATA", "")
     if localappdata:
         desk_cfg = Path(localappdata) / "Claude-3p" / "claude_desktop_config.json"
@@ -1754,10 +1816,9 @@ def _disable_claude_desktop_3p_files() -> None:
 
 
 def set_claude_app_mode(mode: str) -> dict[str, Any]:
-    """Switch regular Claude Desktop & CLI between native Anthropic mode and CCR 3P Gateway mode."""
     norm = str(mode or "").strip().lower()
     if norm not in ("native", "ccr_3p"):
-        return {"ok": False, "error": f"Érvénytelen mód: {mode}"}
+        return {"ok": False, "error": f"Invalid mode: {mode}"}
 
     cfg = _load_routing_config()
     cfg["claude_app_mode"] = norm
@@ -1797,7 +1858,6 @@ def _model_matches_oauth_provider(model_id: str, provider: str) -> bool:
 
 
 def build_models_catalog() -> dict[str, Any]:
-    """Build grouped per-account, round-robin pool, and API provider model catalog."""
     load_dotenv()
     accounts = _list_cliproxy_oauth_accounts()
     raw_live = _fetch_cliproxy_live_models()
@@ -1815,7 +1875,6 @@ def build_models_catalog() -> dict[str, Any]:
     groups: list[dict[str, Any]] = []
     by_route: dict[str, dict[str, Any]] = {}
 
-    # 1. Per-account pinned OAuth groups (e.g. Claude · acct-xxxxxxxx)
     provider_counts: dict[str, int] = {}
     for acc in accounts:
         pid = str(acc.get("provider") or "").lower()
@@ -1851,7 +1910,6 @@ def build_models_catalog() -> dict[str, Any]:
             "options": options,
         })
 
-    # 2. Round-Robin pool groups per OAuth provider
     for spec in OAUTH_PROVIDERS:
         pid = spec["id"]
         cnt = provider_counts.get(pid, 0)
@@ -1861,7 +1919,7 @@ def build_models_catalog() -> dict[str, Any]:
         if not matched:
             continue
         short_lbl = spec.get("short_label", spec["label"])
-        pool_label = f"{short_lbl} Pool (Round-Robin · {cnt} fiók)"
+        pool_label = f"{short_lbl} Pool (Round-Robin · {cnt} account{'' if cnt == 1 else 's'})"
         options = []
         for m in matched:
             route = f"cliproxy,{m}"
@@ -1880,7 +1938,6 @@ def build_models_catalog() -> dict[str, Any]:
             "options": options,
         })
 
-    # 3. Configured API provider groups (built-in + extra/custom)
     ccr_cfg_path = BASE_DIR / "configs" / "ccr-config.json"
     ccr_providers: list[dict[str, Any]] = []
     if ccr_cfg_path.is_file():
@@ -1914,15 +1971,15 @@ def build_models_catalog() -> dict[str, Any]:
             continue
         disp = str(api.get("custom_label") or api.get("label") or pid)
         api_pricing = str(api.get("pricing") or "custom")
-        api_pricing_label = str(api.get("pricing_label") or "Egyéni")
+        api_pricing_label = str(api.get("pricing_label") or "Custom")
         group_label = f"{disp} (API · {api_pricing_label})"
         options = []
         for m in models:
             route = f"{ccr_name},{m}"
             if str(m).endswith(":free"):
-                m_pricing, m_pricing_label = "free", "Ingyenes"
+                m_pricing, m_pricing_label = "free", "Free"
             elif api_pricing == "freemium":
-                m_pricing, m_pricing_label = "paid", "Fizetős"
+                m_pricing, m_pricing_label = "paid", "Paid"
             else:
                 m_pricing, m_pricing_label = api_pricing, api_pricing_label
             opt = {
@@ -1954,7 +2011,6 @@ def build_models_catalog() -> dict[str, Any]:
 
 
 def _list_cliproxy_oauth_accounts() -> list[dict[str, Any]]:
-    """Return ONLY non-secret metadata for saved CLIProxyAPI OAuth token JSON files."""
     labels = _load_account_labels()
     accounts: list[dict[str, Any]] = []
     seen_names: set[str] = set()
@@ -1971,7 +2027,7 @@ def _list_cliproxy_oauth_accounts() -> list[dict[str, Any]]:
             seen_names.add(fpath.name)
             meta: dict[str, Any] = {}
             try:
-                parsed = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
+                parsed = json.loads(fpath.read_text(encoding="utf-8-sig"))
                 if isinstance(parsed, dict):
                     meta = parsed
             except (OSError, ValueError, json.JSONDecodeError):
@@ -2084,126 +2140,171 @@ def _find_ccr_cmd() -> str | None:
     return alt
 
 
-def _sync_and_reload_ccr() -> dict[str, Any]:
-    """Run scripts/sync-ccr-config.py and restart claude-code-router cleanly."""
+def _ccr_db_path() -> Path | None:
+    appdata = os.environ.get("APPDATA", "")
+    return Path(appdata) / "claude-code-router" / "config.sqlite" if appdata else None
+
+
+def _ps_quote(value: str) -> str:
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
+
+
+def _run_ccr_sync() -> tuple[bool, str]:
+    sync_script = BASE_DIR / "scripts" / "sync-ccr-config.py"
+    if not sync_script.is_file():
+        return False, "CCR sync script is missing."
+    try:
+        proc = subprocess.run(
+            [_python_bin(), str(sync_script)],
+            cwd=str(BASE_DIR),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=NO_WINDOW,
+        )
+    except Exception as exc:
+        return False, f"sync error: {exc}"
+    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    if proc.returncode != 0:
+        return False, output or f"CCR sync exited with code {proc.returncode}."
+    if "[ccr-sync] Synced" not in (proc.stdout or ""):
+        return False, output or "CCR configuration database is not ready; nothing was synced."
+    return True, output
+
+
+def _stop_ccr(ccr_cmd: str, ccr_port: int) -> None:
+    subprocess.run(
+        ["cmd.exe", "/c", ccr_cmd, "stop"] if os.name == "nt" else [ccr_cmd, "stop"],
+        cwd=str(BASE_DIR),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        creationflags=NO_WINDOW,
+    )
+    stop_deadline = time.monotonic() + 4.0
+    while time.monotonic() < stop_deadline:
+        if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
+            return
+        time.sleep(0.25)
+
+    appdata = os.environ.get("APPDATA", "")
+    svc_path = Path(appdata) / "claude-code-router" / "service.json" if appdata else None
+    svc_pid = 0
+    if svc_path and svc_path.is_file():
+        try:
+            svc = json.loads(svc_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(svc, dict) and isinstance(svc.get("pid"), int) and svc["pid"] > 0:
+                svc_pid = svc["pid"]
+        except Exception:
+            svc_pid = 0
+    if svc_pid <= 0:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(svc_pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+                creationflags=NO_WINDOW,
+            )
+        else:
+            os.kill(svc_pid, signal.SIGTERM)
+    except Exception:
+        pass
+    kill_deadline = time.monotonic() + 3.0
+    while time.monotonic() < kill_deadline:
+        if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
+            return
+        time.sleep(0.25)
+
+
+def _start_ccr(ccr_cmd: str, ccr_port: int) -> bool:
     import urllib.error
     import urllib.request
 
-    sync_script = BASE_DIR / "scripts" / "sync-ccr-config.py"
-    sync_output = ""
-    if sync_script.is_file():
-        py_bin = sys.executable or shutil.which("python") or "python"
-        if Path(py_bin).name.lower().startswith("claudemissioncontrol"):
-            py_bin = shutil.which("python") or "python"
+    launched_detached = False
+    if os.name == "nt":
+        command_line = f'cmd.exe /c "{ccr_cmd}" start'
+        ps_cmd = (
+            "Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+            f"-Arguments @{{ CommandLine = {_ps_quote(command_line)}; "
+            f"CurrentDirectory = {_ps_quote(str(BASE_DIR))} }} | Out-Null"
+        )
         try:
-            proc = subprocess.run(
-                [py_bin, str(sync_script)],
-                cwd=str(BASE_DIR),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=15,
-                creationflags=NO_WINDOW,
-            )
-            sync_output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-        except Exception as exc:
-            sync_output = f"sync error: {exc}"
-
-    ccr_cmd = _find_ccr_cmd()
-    ccr_restarted = False
-    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
-    if ccr_cmd:
-        try:
-            subprocess.run(
-                ["cmd.exe", "/c", f'"{ccr_cmd}" stop'] if os.name == "nt" else [ccr_cmd, "stop"],
+            proc_ps = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
                 cwd=str(BASE_DIR),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=10,
+                timeout=8,
                 creationflags=NO_WINDOW,
             )
-            stop_deadline = time.monotonic() + 4.0
-            while time.monotonic() < stop_deadline:
-                if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
-                    break
-                time.sleep(0.25)
-
-            if check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
-                appdata = os.environ.get("APPDATA", "")
-                svc_path = Path(appdata) / "claude-code-router" / "service.json" if appdata else None
-                svc_pid = 0
-                if svc_path and svc_path.is_file():
-                    try:
-                        svc = json.loads(svc_path.read_text(encoding="utf-8", errors="replace"))
-                        if isinstance(svc, dict) and isinstance(svc.get("pid"), int) and svc["pid"] > 0:
-                            svc_pid = svc["pid"]
-                    except Exception:
-                        svc_pid = 0
-                if svc_pid > 0:
-                    try:
-                        if os.name == "nt":
-                            subprocess.run(
-                                ["taskkill", "/F", "/T", "/PID", str(svc_pid)],
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                                timeout=6,
-                                creationflags=NO_WINDOW,
-                            )
-                        else:
-                            os.kill(svc_pid, signal.SIGTERM)
-                    except Exception:
-                        pass
-                    kill_deadline = time.monotonic() + 3.0
-                    while time.monotonic() < kill_deadline:
-                        if not check_tcp_port("127.0.0.1", ccr_port, timeout=0.25):
-                            break
-                        time.sleep(0.25)
-
-            launched_detached = False
-            if os.name == "nt":
-                ps_cmd = (
-                    "Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
-                    f"-Arguments @{{ CommandLine = 'cmd.exe /c \"{ccr_cmd}\" start'; "
-                    f"CurrentDirectory = '{str(BASE_DIR)}' }} | Out-Null"
-                )
-                try:
-                    proc_ps = subprocess.run(
-                        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
-                        cwd=str(BASE_DIR),
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=8,
-                        creationflags=NO_WINDOW,
-                    )
-                    launched_detached = (proc_ps.returncode == 0)
-                except Exception:
-                    launched_detached = False
-            if not launched_detached:
-                flags = NO_WINDOW | (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
-                subprocess.Popen(
-                    ["cmd.exe", "/c", f'"{ccr_cmd}" start'] if os.name == "nt" else [ccr_cmd, "start"],
-                    cwd=str(BASE_DIR),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=flags,
-                )
-
-            deadline = time.monotonic() + 12.0
-            while time.monotonic() < deadline:
-                try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{ccr_port}/health", timeout=1.5) as resp:
-                        if resp.status == 200:
-                            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-                            if payload.get("status") == "running":
-                                ccr_restarted = True
-                                break
-                except (OSError, ValueError, urllib.error.URLError):
-                    pass
-                time.sleep(0.35)
+            launched_detached = (proc_ps.returncode == 0)
         except Exception:
-            ccr_restarted = False
+            launched_detached = False
+    if not launched_detached:
+        flags = NO_WINDOW | (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0)
+        subprocess.Popen(
+            ["cmd.exe", "/c", ccr_cmd, "start"] if os.name == "nt" else [ccr_cmd, "start"],
+            cwd=str(BASE_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+
+    deadline = time.monotonic() + 12.0
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{ccr_port}/health", timeout=1.5) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    if payload.get("status") == "running":
+                        return True
+        except (OSError, ValueError, urllib.error.URLError):
+            pass
+        time.sleep(0.35)
+    return False
+
+
+def _sync_and_reload_ccr() -> dict[str, Any]:
+    ccr_cmd = _find_ccr_cmd()
+    ccr_port = int(os.environ.get("CCR_PORT", "3456") or "3456")
+    db_path = _ccr_db_path()
+    errors: list[str] = []
+    sync_ok = False
+    sync_output = ""
+    ccr_restarted = False
+
+    first_run = bool(ccr_cmd and db_path and not db_path.exists())
+    if first_run:
+        try:
+            _start_ccr(ccr_cmd, ccr_port)
+        except Exception as exc:
+            errors.append(f"CCR first start failed: {exc}")
+
+    attempts = 10 if first_run else 1
+    for attempt in range(attempts):
+        sync_ok, sync_output = _run_ccr_sync()
+        if sync_ok or attempt == attempts - 1:
+            break
+        time.sleep(0.5)
+    if not sync_ok:
+        errors.append(sync_output[-300:])
+
+    if ccr_cmd:
+        try:
+            _stop_ccr(ccr_cmd, ccr_port)
+            ccr_restarted = _start_ccr(ccr_cmd, ccr_port)
+            if not ccr_restarted:
+                errors.append("CCR did not report a running state after restart.")
+        except Exception as exc:
+            errors.append(f"CCR restart failed: {exc}")
+    else:
+        errors.append("CCR command was not found.")
 
     try:
         STATE.refresh_pool()
@@ -2211,16 +2312,18 @@ def _sync_and_reload_ccr() -> dict[str, Any]:
         pass
     _invalidate_usage_cache()
 
-    return {
-        "ok": True,
+    result: dict[str, Any] = {
+        "ok": not errors,
         "sync_output": sync_output[-600:],
         "ccr_restarted": ccr_restarted,
     }
+    if errors:
+        result["error"] = " ".join(errors)
+        applog.error("ccr", result["error"])
+    return result
 
 
 class OAuthLoginManager:
-    """Thread-safe manager for a single active CLIProxyAPI OAuth login subprocess."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
@@ -2349,7 +2452,6 @@ class OAuthLoginManager:
         )
         reader.start()
 
-        # Brief wait so auth_url / device_code often arrives in the first HTTP response
         deadline = time.monotonic() + 1.8
         while time.monotonic() < deadline:
             with self._lock:
@@ -2503,7 +2605,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
             "models": list(spec.get("models") or []),
             "builtin": True,
             "pricing": spec.get("pricing", "custom"),
-            "pricing_label": spec.get("pricing_label", "Egyéni"),
+            "pricing_label": spec.get("pricing_label", "Custom"),
         })
 
     for entry in custom_entries:
@@ -2517,7 +2619,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
         configured_apis.append({
             "entry_id": str(entry.get("id") or ""),
             "provider_id": pid,
-            "label": cat_spec["label"] if cat_spec else str(entry.get("name") or "Egyéni"),
+            "label": cat_spec["label"] if cat_spec else str(entry.get("name") or "Custom"),
             "custom_label": str(entry.get("label") or "").strip(),
             "env_key": env_key,
             "masked": _mask_secret(raw_val) if has_key else "",
@@ -2525,7 +2627,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
             "models": list(entry.get("models") or []),
             "builtin": False,
             "pricing": cat_spec.get("pricing", "custom") if cat_spec else "custom",
-            "pricing_label": cat_spec.get("pricing_label", "Egyéni") if cat_spec else "Egyéni",
+            "pricing_label": cat_spec.get("pricing_label", "Custom") if cat_spec else "Custom",
         })
 
     api_providers = []
@@ -2561,7 +2663,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
                 "needs_models": bool(p.get("needs_models")),
                 "is_custom": bool(p.get("is_custom")),
                 "pricing": p.get("pricing", "custom"),
-                "pricing_label": p.get("pricing_label", "Egyéni"),
+                "pricing_label": p.get("pricing_label", "Custom"),
             }
             for p in API_PROVIDER_CATALOG
         ],
@@ -2593,7 +2695,6 @@ def _safe_pct(remaining: float, limit: float) -> float:
 
 
 def _query_ccr_local_usage() -> dict[str, dict[str, Any]]:
-    """Read local CCR usage.sqlite (read-only) and aggregate requests/tokens/cost per provider."""
     appdata = os.environ.get("APPDATA", "")
     if not appdata:
         return {}
@@ -2670,7 +2771,7 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
         tok = str(meta["token"].get("access_token") or "").strip()
     tier = str(meta.get("rate_limit_tier") or meta.get("organization_type") or "").strip()
     if not tok:
-        return {"status": "error", "tier": tier, "error": "Hiányzó access_token", "meters": []}
+        return {"status": "error", "tier": tier, "error": "Missing access_token", "meters": []}
     req = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
         headers={
@@ -2690,7 +2791,7 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "tier": tier, "error": _sanitize_log_line(str(exc))[:120], "meters": []}
 
     meters: list[dict[str, Any]] = []
-    for key, label in (("five_hour", "5 órás keret"), ("seven_day", "7 napos keret")):
+    for key, label in (("five_hour", "5-hour limit"), ("seven_day", "7-day limit")):
         win = data.get(key)
         if not isinstance(win, dict):
             continue
@@ -2704,14 +2805,14 @@ def _fetch_claude_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
                 "label": label,
                 "used_pct": used_pct,
                 "remaining_pct": rem_pct,
-                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "detail": f"{rem_pct:.0f}% left ({used_pct:.0f}% used)",
                 "resets_at": str(win.get("resets_at") or ""),
             })
     return {
         "status": "ok" if meters else "unsupported",
         "tier": tier,
         "meters": meters,
-        "note": "" if meters else "Nem érkezett kvóta adat.",
+        "note": "" if meters else "No quota data received.",
     }
 
 
@@ -2723,7 +2824,7 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
     tok = str(meta.get("access_token") or tokens_obj.get("access_token") or "").strip()
     acc_id = str(meta.get("account_id") or tokens_obj.get("account_id") or "").strip()
     if not tok:
-        return {"status": "error", "error": "Hiányzó access_token", "meters": []}
+        return {"status": "error", "error": "Missing access_token", "meters": []}
     headers = {
         "Authorization": f"Bearer {tok}",
         "User-Agent": "codex-cli",
@@ -2744,8 +2845,8 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
     rls = data.get("rate_limits") if isinstance(data.get("rate_limits"), dict) else {}
     meters: list[dict[str, Any]] = []
     for win_obj, label in (
-        (rl.get("primary_window") or rls.get("primary"), "5 órás keret"),
-        (rl.get("secondary_window") or rls.get("secondary"), "7 napos keret"),
+        (rl.get("primary_window") or rls.get("primary"), "5-hour limit"),
+        (rl.get("secondary_window") or rls.get("secondary"), "7-day limit"),
     ):
         if not isinstance(win_obj, dict):
             continue
@@ -2758,19 +2859,19 @@ def _fetch_codex_account_usage(meta: dict[str, Any]) -> dict[str, Any]:
                 "label": label,
                 "used_pct": used_pct,
                 "remaining_pct": rem_pct,
-                "detail": f"{rem_pct:.0f}% maradt ({used_pct:.0f}% használva)",
+                "detail": f"{rem_pct:.0f}% left ({used_pct:.0f}% used)",
                 "resets_at": reset_raw,
             })
     tier = str(data.get("plan_type") or "").strip()
     credits_obj = data.get("credits") if isinstance(data.get("credits"), dict) else {}
     balance = credits_obj.get("balance")
-    summary = f"Kredit egyenleg: {balance}" if balance not in (None, "", 0, "0") else ""
+    summary = f"Credit balance: {balance}" if balance not in (None, "", 0, "0") else ""
     return {
         "status": "ok" if meters or summary else "unsupported",
         "tier": tier,
         "summary": summary,
         "meters": meters,
-        "note": "" if (meters or summary) else "Nem érkezett kvóta adat.",
+        "note": "" if (meters or summary) else "No quota data received.",
     }
 
 
@@ -2779,13 +2880,13 @@ def _fetch_oauth_account_usage(acc: dict[str, Any]) -> dict[str, Any]:
     provider = str(acc.get("provider") or "").lower()
     fpath = _find_oauth_token_file(filename)
     if fpath is None:
-        return {"status": "error", "error": "Token fájl nem található", "meters": []}
+        return {"status": "error", "error": "Token file not found", "meters": []}
     try:
         meta = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
         if not isinstance(meta, dict):
             meta = {}
     except (OSError, ValueError, json.JSONDecodeError):
-        return {"status": "error", "error": "Token fájl nem olvasható", "meters": []}
+        return {"status": "error", "error": "Token file is not readable", "meters": []}
 
     if provider == "claude":
         return _fetch_claude_account_usage(meta)
@@ -2795,8 +2896,8 @@ def _fetch_oauth_account_usage(acc: dict[str, Any]) -> dict[str, Any]:
     exp = str(meta.get("expired") or meta.get("expires_at") or "").strip()
     return {
         "status": "unsupported",
-        "note": "Ez a szolgáltató nem ad vissza külső kvóta API-t.",
-        "summary": f"Token lejárat: {exp}" if exp else "",
+        "note": "This provider does not offer an external quota API.",
+        "summary": f"Token expires: {exp}" if exp else "",
         "meters": [],
     }
 
@@ -2825,10 +2926,10 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
         if limit > 0:
             rem_pct = _safe_pct(rem, limit)
             meters.append({
-                "label": "Napi free keret",
+                "label": "Daily free limit",
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem)} / {int(limit)} kérés maradt ({int(used)} használva)",
+                "detail": f"{int(rem)} / {int(limit)} requests left ({int(used)} used)",
                 "resets_at": "",
             })
 
@@ -2837,10 +2938,10 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
     if isinstance(lim, (int, float)) and lim > 0 and isinstance(lim_rem, (int, float)):
         rem_pct = _safe_pct(float(lim_rem), float(lim))
         meters.append({
-            "label": "Kredit limit",
+            "label": "Credit limit",
             "used_pct": round(100.0 - rem_pct, 1),
             "remaining_pct": rem_pct,
-            "detail": f"${lim_rem:.2f} / ${lim:.2f} maradt",
+            "detail": f"${lim_rem:.2f} / ${lim:.2f} left",
             "resets_at": "",
         })
 
@@ -2851,7 +2952,7 @@ def _fetch_openrouter_usage(api_key: str) -> dict[str, Any]:
         total_c = float(cred.get("total_credits") or 0)
         total_u = float(cred.get("total_usage") or 0)
         if total_c > 0:
-            summary_parts.append(f"Kredit: ${max(0.0, total_c - total_u):.2f} / ${total_c:.2f}")
+            summary_parts.append(f"Credits: ${max(0.0, total_c - total_u):.2f} / ${total_c:.2f}")
     except Exception:
         pass
 
@@ -2893,9 +2994,9 @@ def _fetch_cerebras_usage(api_key: str) -> dict[str, Any]:
 
     meters: list[dict[str, Any]] = []
     for rem_k, lim_k, label, unit in (
-        ("x-ratelimit-remaining-requests-day", "x-ratelimit-limit-requests-day", "Napi kérések", "kérés"),
-        ("x-ratelimit-remaining-tokens-day", "x-ratelimit-limit-tokens-day", "Napi tokenek", "token"),
-        ("x-ratelimit-remaining-requests-minute", "x-ratelimit-limit-requests-minute", "Perc kérések", "kérés"),
+        ("x-ratelimit-remaining-requests-day", "x-ratelimit-limit-requests-day", "Daily requests", "requests"),
+        ("x-ratelimit-remaining-tokens-day", "x-ratelimit-limit-tokens-day", "Daily tokens", "tokens"),
+        ("x-ratelimit-remaining-requests-minute", "x-ratelimit-limit-requests-minute", "Requests per minute", "requests"),
     ):
         try:
             rem = float(rl.get(rem_k, ""))
@@ -2908,7 +3009,7 @@ def _fetch_cerebras_usage(api_key: str) -> dict[str, Any]:
                 "label": label,
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt".replace(",", " "),
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} left".replace(",", " "),
                 "resets_at": "",
             })
     return {"status": "ok" if meters else "unsupported", "meters": meters}
@@ -2945,8 +3046,8 @@ def _fetch_groq_usage(api_key: str) -> dict[str, Any]:
 
     meters: list[dict[str, Any]] = []
     for rem_k, lim_k, rst_k, label, unit in (
-        ("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests", "Kérések", "kérés"),
-        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens", "x-ratelimit-reset-tokens", "Token / perc", "token"),
+        ("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests", "Requests", "requests"),
+        ("x-ratelimit-remaining-tokens", "x-ratelimit-limit-tokens", "x-ratelimit-reset-tokens", "Tokens / minute", "tokens"),
     ):
         try:
             rem = float(rl.get(rem_k, ""))
@@ -2961,7 +3062,7 @@ def _fetch_groq_usage(api_key: str) -> dict[str, Any]:
                 "label": label,
                 "used_pct": round(100.0 - rem_pct, 1),
                 "remaining_pct": rem_pct,
-                "detail": f"{int(rem):,} / {int(lim):,} {unit} maradt{extra}".replace(",", " "),
+                "detail": f"{int(rem):,} / {int(lim):,} {unit} left{extra}".replace(",", " "),
                 "resets_at": "",
             })
     return {"status": "ok" if meters else "unsupported", "meters": meters}
@@ -2991,7 +3092,7 @@ def _fetch_deepseek_usage(api_key: str) -> dict[str, Any]:
     ]
     return {
         "status": "ok" if parts else "unsupported",
-        "summary": f"Egyenleg: {' · '.join(parts)}" if parts else "",
+        "summary": f"Balance: {' · '.join(parts)}" if parts else "",
         "meters": [],
     }
 
@@ -3001,7 +3102,7 @@ def _fetch_api_provider_usage(api_entry: dict[str, Any]) -> dict[str, Any]:
     env_key = str(api_entry.get("env_key") or "").strip()
     api_key = os.environ.get(env_key, "").strip() if env_key else ""
     if not api_key:
-        return {"status": "unsupported", "meters": [], "note": "Nincs megadva API kulcs."}
+        return {"status": "unsupported", "meters": [], "note": "No API key set."}
     if pid == "openrouter":
         return _fetch_openrouter_usage(api_key)
     if pid == "cerebras":
@@ -3012,7 +3113,7 @@ def _fetch_api_provider_usage(api_entry: dict[str, Any]) -> dict[str, Any]:
         return _fetch_deepseek_usage(api_key)
     return {
         "status": "local_only",
-        "note": "Ez a szolgáltató nem ad külső egyenleg API-t (helyi CCR statisztika alább).",
+        "note": "This provider has no external balance API (local CCR statistics below).",
         "meters": [],
     }
 
@@ -3091,6 +3192,9 @@ class MissionControlState:
         self.lock = threading.RLock()
         self._save_lock = threading.Lock()
         self._loading = True
+        self._save_blocked = False
+        # Agent id -> event that is set when the user asks to stop that run.
+        self._active_runs: dict[str, threading.Event] = {}
         self.project_dir: str = str(BASE_DIR)
         self.ui_prefs: dict[str, Any] = {"visual_mode": "normal"}
         self.demo_running: bool = False
@@ -3143,15 +3247,26 @@ class MissionControlState:
             cleaned["messages"] = []
         return cleaned
 
+    def _set_aside_state_file(self) -> None:
+        backup = STATE_FILE.with_name(f"{STATE_FILE.name}.unreadable-{int(time.time())}-{short_id(4)}")
+        try:
+            os.replace(STATE_FILE, backup)
+            applog.error("state", f"Unreadable state file was renamed to {backup.name}.")
+        except OSError as exc:
+            self._save_blocked = True
+            applog.error("state", f"Unreadable state file could not be renamed; state will not be saved: {exc}")
+
     def _load_state(self) -> None:
         if not STATE_FILE.is_file():
             return
         try:
             raw = STATE_FILE.read_text(encoding="utf-8")
-            data = json.loads(raw)
-        except (OSError, ValueError, json.JSONDecodeError):
+            data = _clean_json(json.loads(raw))
+        except (OSError, ValueError, RecursionError):
+            self._set_aside_state_file()
             return
         if not isinstance(data, dict):
+            self._set_aside_state_file()
             return
 
         proj = data.get("project_dir")
@@ -3191,12 +3306,16 @@ class MissionControlState:
             if isinstance(msgs_raw, list):
                 for m in msgs_raw[-PERSIST_MAX_MESSAGES:]:
                     if isinstance(m, dict):
-                        msgs.append({
+                        entry = {
                             "id": str(m.get("id") or f"msg-{short_id(10)}"),
                             "sender": str(m.get("sender") or "system"),
                             "text": str(m.get("text") or ""),
                             "ts": str(m.get("ts") or utc_now_iso()),
-                        })
+                        }
+                        for key in ("error", "explain", "model", "provider"):
+                            if key in m:
+                                entry[key] = m[key]
+                        msgs.append(entry)
             self.agents[aid] = {
                 "id": aid,
                 "name": str(item.get("name") or aid.replace("-", " ").title()),
@@ -3238,7 +3357,7 @@ class MissionControlState:
                     self._watcher_offsets[k] = max(0, int(v))
 
     def _save_state(self) -> None:
-        if self._loading:
+        if self._loading or self._save_blocked:
             return
         with self.lock:
             payload = {
@@ -3262,9 +3381,9 @@ class MissionControlState:
             try:
                 STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
                 tmp_path = STATE_FILE.parent / f"{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-                tmp_path.write_text(serialized, encoding="utf-8")
+                tmp_path.write_text(serialized, encoding="utf-8", errors="replace")
                 os.replace(tmp_path, STATE_FILE)
-            except OSError:
+            except (OSError, ValueError):
                 try:
                     if 'tmp_path' in locals() and tmp_path.exists():
                         tmp_path.unlink()
@@ -3275,13 +3394,14 @@ class MissionControlState:
         return {
             **{k: v for k, v in agent.items() if k != "_lock"},
             "messages": [dict(m) for m in agent.get("messages", [])],
+            "run_active": agent.get("id") in self._active_runs,
         }
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             agents_list = [self._clone_agent(a) for a in self.agents.values()]
             perms_list = [dict(p) for p in self.permissions.values()]
-            perms_list.reverse()  # newest first
+            perms_list.reverse()
             return {
                 "project_dir": self.project_dir,
                 "ui_prefs": dict(self.ui_prefs),
@@ -3334,7 +3454,6 @@ class MissionControlState:
         return {"ok": True}
 
     def _snapshot_current_claude_desktop_offsets(self) -> None:
-        """Record EOF offsets for all existing Claude Desktop audit.jsonl files."""
         updates: dict[str, int] = {}
         for root in _claude_desktop_session_roots():
             try:
@@ -3380,7 +3499,6 @@ class MissionControlState:
         return ""
 
     def start_watchers(self) -> None:
-        """Start background Claude Desktop session watcher (idempotent)."""
         if os.environ.get("MISSION_CONTROL_DISABLE_WATCHERS") == "1":
             return
         with self.lock:
@@ -3396,7 +3514,6 @@ class MissionControlState:
             thread.start()
 
     def stop_watchers(self) -> None:
-        """Stop background Claude Desktop session watcher."""
         self._watcher_stop_event.set()
         with self.lock:
             thread = self._watcher_thread
@@ -3414,7 +3531,6 @@ class MissionControlState:
                 break
 
     def sync_claude_desktop_sessions(self) -> None:
-        """Poll Claude Desktop local-agent-mode audit.jsonl files and mirror live events."""
         stale_cutoff = time.time() - (12 * 3600)
         offsets_dirty = False
 
@@ -3495,7 +3611,7 @@ class MissionControlState:
                     if not line:
                         continue
                     try:
-                        event = json.loads(line)
+                        event = _clean_json(json.loads(line))
                     except (ValueError, json.JSONDecodeError):
                         continue
                     if not isinstance(event, dict):
@@ -3782,6 +3898,16 @@ class MissionControlState:
                 for q in dead:
                     if q in self.sse_clients:
                         self.sse_clients.remove(q)
+            for q in dead:
+                while True:
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break
+                try:
+                    q.put_nowait((None, None))
+                except queue.Full:
+                    pass
 
     def add_activity(
         self,
@@ -3939,7 +4065,7 @@ class MissionControlState:
                 resolved_parent = None if parent_id is ... else parent_id
                 existing = {
                     "id": agent_id,
-                    "name": name or agent_id.replace("-", " ").title(),
+                    "name": name or _default_agent_name(agent_id),
                     "role": role or "Subagent",
                     "parent_id": resolved_parent,
                     "model": model or "claude-sonnet-4-5",
@@ -4019,12 +4145,16 @@ class MissionControlState:
             if aid not in self.agents:
                 return False, {"ok": False, "error": f"Unknown agent_id: {aid}"}
 
-        rp = str(payload.get("route_primary") or "").strip()
-        fb1 = str(payload.get("route_fallback_1") or "").strip()
-        fb2 = str(payload.get("route_fallback_2") or "").strip()
-        fb3 = str(payload.get("route_fallback_3") or "").strip()
+        route_keys = ("route_primary", "route_fallback_1", "route_fallback_2", "route_fallback_3")
+        routes = {
+            key: str(payload[key] or "").strip()
+            for key in route_keys
+            if key in payload and payload[key] is not None
+        }
+        name = str(payload.get("name") or "").strip() or None
+        role = str(payload.get("role") or "").strip() or None
 
-        by_route = build_models_catalog().get("by_route") or {}
+        by_route = (build_models_catalog().get("by_route") or {}) if any(routes.values()) else {}
 
         def _resolve(route_str: str) -> tuple[str | None, str | None, str]:
             if not route_str:
@@ -4037,34 +4167,25 @@ class MissionControlState:
                 return mp.split("/", 1)[-1], ps, route_str
             return route_str, None, route_str
 
-        m_name, p_label, rp_lbl = _resolve(rp)
-        _, _, fb1_lbl = _resolve(fb1)
-        _, _, fb2_lbl = _resolve(fb2)
-        _, _, fb3_lbl = _resolve(fb3)
+        changes: dict[str, Any] = {}
+        for key, value in routes.items():
+            m_name, p_label, label = _resolve(value)
+            changes[key] = value
+            changes[f"{key}_label"] = label
+            if key == "route_primary":
+                changes["model"] = m_name or None
+                changes["provider"] = p_label or None
 
-        updated = self.upsert_agent(
-            aid,
-            model=m_name if m_name else None,
-            provider=p_label if p_label else None,
-            route_primary=rp,
-            route_fallback_1=fb1,
-            route_fallback_2=fb2,
-            route_fallback_3=fb3,
-            route_primary_label=rp_lbl,
-            route_fallback_1_label=fb1_lbl,
-            route_fallback_2_label=fb2_lbl,
-            route_fallback_3_label=fb3_lbl,
-            broadcast=True,
-        )
+        updated = self.upsert_agent(aid, name=name, role=role, broadcast=True, **changes)
 
         sync_res = None
-        if payload.get("sync_as_global_default"):
+        if payload.get("sync_as_global_default") and routes:
             cur_r = _load_routing_config()
-            if rp:
-                cur_r["primary"] = rp
-            cur_r["fallback1"] = fb1
-            cur_r["fallback2"] = fb2
-            cur_r["fallback3"] = fb3
+            if routes.get("route_primary"):
+                cur_r["primary"] = routes["route_primary"]
+            for key, cfg_key in zip(route_keys[1:], ("fallback1", "fallback2", "fallback3")):
+                if key in routes:
+                    cur_r[cfg_key] = routes[key]
             _save_routing_config(cur_r)
             sync_res = _sync_and_reload_ccr()
 
@@ -4154,7 +4275,6 @@ class MissionControlState:
         return agent
 
     def _resolve_hook_agent_id(self, event_name: str, payload: dict[str, Any]) -> tuple[str, bool]:
-        """Return (agent_id, is_subagent)."""
         explicit_id = payload.get("agent_id") or payload.get("subagent_id")
         if isinstance(explicit_id, str) and explicit_id.strip():
             aid = explicit_id.strip()
@@ -4209,7 +4329,6 @@ class MissionControlState:
         with self.lock:
             self.permissions[req_id] = perm
             self.permission_events[req_id] = ev
-            # Prune oldest resolved entries if table grows too large
             if len(self.permissions) > self.max_permissions:
                 for old_id in list(self.permissions.keys()):
                     if self.permissions[old_id]["status"] != "pending":
@@ -4302,7 +4421,6 @@ class MissionControlState:
             if perm is None:
                 return None
             if perm["status"] == "pending":
-                # Timed out waiting for user decision
                 needs_timeout_resolve = True
             else:
                 needs_timeout_resolve = False
@@ -4346,15 +4464,21 @@ class MissionControlState:
         role_override = payload.get("role") or payload.get("subagent_type") or payload.get("agent_type")
         model_override = payload.get("model")
         provider_override = payload.get("provider")
-        parent_override = payload.get("parent_id") if is_subagent else ...
-        if is_subagent and (parent_override is None or parent_override == ...):
-            parent_override = "pm"
+        parent_override: Any = ...
+        if is_subagent:
+            explicit_parent = payload.get("parent_id")
+            if explicit_parent:
+                parent_override = str(explicit_parent)
+            else:
+                with self.lock:
+                    if agent_id not in self.agents:
+                        parent_override = "pm"
 
         agent = self.upsert_agent(
             agent_id,
             name=str(name_override) if name_override else None,
             role=str(role_override) if role_override else None,
-            parent_id=parent_override if is_subagent else ...,
+            parent_id=parent_override,
             model=str(model_override) if model_override else None,
             provider=str(provider_override) if provider_override else None,
             worktree_path=cwd_str,
@@ -4504,12 +4628,6 @@ class MissionControlState:
         status: str | None = None,
         agent_name: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
-        """Mirror a live Claw3D 3D office message into Agentorium without triggering a reply.
-
-        Accepts sender in ("user", "agent", "tool", "system") and optional status in
-        ("Running", "Waiting", "Blocked", "Completed"). Auto-creates the target agent
-        (or defaults to "pm") so chat history, activity feed, and SSE subscribers stay synced.
-        """
         clean_text = (text or "").strip()
         if not clean_text:
             return False, {"ok": False, "error": "text is required"}
@@ -4583,6 +4701,9 @@ class MissionControlState:
                     return False, {"error": f"Unknown agent_id: {target_id}"}
 
         with self.lock:
+            if target_id in self._active_runs:
+                return False, {"ok": False, "error": "This agent is already running a prompt. Wait for it to finish."}
+            self._active_runs[target_id] = threading.Event()
             agent = self._clone_agent(self.agents[target_id])
             is_sim_agent = target_id in self.simulated_agents
             demo_active = self.demo_running
@@ -4610,7 +4731,7 @@ class MissionControlState:
             cwd = proj_dir
 
         worker = threading.Thread(
-            target=self._run_prompt_worker,
+            target=self._run_prompt_guarded,
             args=(target_id, agent, prompt_text, use_live, claude_bin, cwd),
             daemon=True,
         )
@@ -4622,6 +4743,36 @@ class MissionControlState:
             "mode": "live" if use_live else "simulated",
             "message": user_msg,
         }
+
+    def stop_agent(self, agent_id: str) -> dict[str, Any] | None:
+        """Ask the agent's current run to stop; the run itself ends the CLI process tree."""
+        with self.lock:
+            if agent_id not in self.agents:
+                return None
+            stop_event = self._active_runs.get(agent_id)
+            if stop_event is None:
+                return {"ok": True, "agent_id": agent_id, "stopped": False}
+            stop_event.set()
+            pending_ids = [
+                rid for rid, perm in self.permissions.items()
+                if perm["status"] == "pending" and perm["agent_id"] == agent_id
+            ]
+        for rid in pending_ids:
+            self.resolve_permission(rid, "deny", "The run was stopped by the user")
+        return {"ok": True, "agent_id": agent_id, "stopped": True}
+
+    def _report_stopped_run(self, agent_id: str, agent_name: str) -> None:
+        self.append_message(agent_id, "system", "Stopped by the user.")
+        self.add_activity("system", f"{agent_name} was stopped by the user.", agent_id=agent_id, agent_name=agent_name)
+
+    def _run_prompt_guarded(self, agent_id: str, *args: Any) -> None:
+        try:
+            self._run_prompt_worker(agent_id, *args)
+        except BaseException:
+            with self.lock:
+                self._active_runs.pop(agent_id, None)
+            self.upsert_agent(agent_id, status="Waiting")
+            raise
 
     def _run_prompt_worker(
         self,
@@ -4637,7 +4788,6 @@ class MissionControlState:
             self._run_live_claude_prompt(agent_id, agent_snapshot, prompt_text, claude_bin, cwd)
             return
 
-        # Simulated realistic response with tool call + final reply
         role = agent_snapshot.get("role", "Agent")
         model = agent_snapshot.get("model", "model")
         worktree = agent_snapshot.get("worktree", "main")
@@ -4672,14 +4822,23 @@ class MissionControlState:
                 "Standing by with next action plan."
             )
 
-        time.sleep(0.35)
-        self.upsert_agent(agent_id, status="Running", last_tool=tool_name)
-        self.append_message(agent_id, "tool", f"▶ {tool_name}: {tool_detail}")
-        self.add_activity("tool", f"{agent_name} invoked {tool_name}: {tool_detail}", agent_id=agent_id, agent_name=agent_name)
-        time.sleep(0.75)
-        self.append_message(agent_id, "agent", reply)
+        with self.lock:
+            stop_event = self._active_runs.get(agent_id) or threading.Event()
+        stopped = stop_event.wait(0.35)
+        if not stopped:
+            self.upsert_agent(agent_id, status="Running", last_tool=tool_name)
+            self.append_message(agent_id, "tool", f"▶ {tool_name}: {tool_detail}")
+            self.add_activity("tool", f"{agent_name} invoked {tool_name}: {tool_detail}", agent_id=agent_id, agent_name=agent_name)
+            stopped = stop_event.wait(0.75)
+        if stopped:
+            self._report_stopped_run(agent_id, agent_name)
+        else:
+            self.append_message(agent_id, "agent", reply)
+        with self.lock:
+            self._active_runs.pop(agent_id, None)
         self.upsert_agent(agent_id, status="Waiting", last_tool=tool_name)
-        self.add_activity("prompt", f"{agent_name} replied to prompt.", agent_id=agent_id, agent_name=agent_name)
+        if not stopped:
+            self.add_activity("prompt", f"{agent_name} replied to prompt.", agent_id=agent_id, agent_name=agent_name)
 
     def _is_recent_duplicate_message(self, agent_id: str, sender: str, text: str) -> bool:
         norm = (text or "").strip()
@@ -4714,11 +4873,10 @@ class MissionControlState:
         env: dict[str, str],
         timeout_seconds: float = 120.0,
         suppress_error_bubble: bool = False,
+        prompt_text: str = "",
+        activity: dict[str, bool] | None = None,
+        stop_event: threading.Event | None = None,
     ) -> tuple[int, str, bool, bool, str]:
-        """Run claude -p with stream-json output, streaming events live to chat + SSE.
-
-        Returns (exit_code, stderr_text, emitted_valid_reply, is_api_error, error_summary).
-        """
         stderr_chunks: list[str] = []
         streamed_texts: list[str] = []
         plain_lines: list[str] = []
@@ -4727,9 +4885,14 @@ class MissionControlState:
         error_summary = ""
         saw_result = False
         timed_out = threading.Event()
+        finished = threading.Event()
+        activity = {} if activity is None else activity
+        pending_tools: set[str] = set()
+        last_output = [time.monotonic()]
 
         proc = subprocess.Popen(
             cmd,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -4741,39 +4904,57 @@ class MissionControlState:
             creationflags=NO_WINDOW,
         )
 
+        def _feed_stdin() -> None:
+            if proc.stdin is None:
+                return
+            try:
+                proc.stdin.reconfigure(newline="\n")
+                proc.stdin.write(prompt_text)
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+
         def _drain_stderr() -> None:
             if proc.stderr is None:
                 return
             try:
                 for chunk in proc.stderr:
                     stderr_chunks.append(chunk)
+                    last_output[0] = time.monotonic()
             except (OSError, ValueError):
                 pass
 
-        def _on_timeout() -> None:
-            timed_out.set()
-            _terminate_proc(proc)
+        def _watch_run() -> None:
+            while not finished.wait(0.25):
+                if stop_event is not None and stop_event.is_set():
+                    _terminate_proc(proc)
+                    return
+                limit = max(timeout_seconds, TOOL_IDLE_TIMEOUT_S) if pending_tools else timeout_seconds
+                if time.monotonic() - last_output[0] >= limit:
+                    timed_out.set()
+                    _terminate_proc(proc)
+                    return
 
         stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
         stderr_thread.start()
-        timer = threading.Timer(timeout_seconds, _on_timeout)
-        timer.daemon = True
-        timer.start()
+        threading.Thread(target=_feed_stdin, daemon=True).start()
+        threading.Thread(target=_watch_run, daemon=True).start()
 
         exit_code = -1
         try:
             if proc.stdout is not None:
                 for raw_line in proc.stdout:
+                    last_output[0] = time.monotonic()
                     line = raw_line.strip()
                     if not line:
                         continue
                     event: dict[str, Any] | None = None
                     if line.startswith("{"):
                         try:
-                            parsed = json.loads(line)
+                            parsed = _clean_json(json.loads(line))
                             if isinstance(parsed, dict):
                                 event = parsed
-                        except (ValueError, json.JSONDecodeError):
+                        except (ValueError, RecursionError):
                             event = None
 
                     if event is None:
@@ -4791,7 +4972,13 @@ class MissionControlState:
                         self.upsert_agent(agent_id, session_id=sid.strip())
 
                     etype = str(event.get("type") or "").strip().lower()
-                    if etype == "assistant":
+                    if etype == "user":
+                        msg_obj = event.get("message")
+                        blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
+                        for block in blocks if isinstance(blocks, list) else []:
+                            if isinstance(block, dict) and block.get("type") == "tool_result":
+                                pending_tools.discard(str(block.get("tool_use_id") or ""))
+                    elif etype == "assistant":
                         ev_has_error = bool(event.get("error"))
                         msg_obj = event.get("message")
                         blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
@@ -4801,6 +4988,8 @@ class MissionControlState:
                                     continue
                                 btype = str(block.get("type") or "").strip().lower()
                                 if btype == "tool_use":
+                                    activity["tool_used"] = True
+                                    pending_tools.add(str(block.get("id") or ""))
                                     tname = str(block.get("name") or "Tool").strip()
                                     tinput = block.get("input")
                                     summary = summarize_tool_input(tname, tinput)
@@ -4853,7 +5042,7 @@ class MissionControlState:
                     _terminate_proc(proc)
                     exit_code = -1
         finally:
-            timer.cancel()
+            finished.set()
             if proc.poll() is None:
                 _terminate_proc(proc)
             stderr_thread.join(timeout=1.5)
@@ -4993,30 +5182,39 @@ class MissionControlState:
     def _build_mission_context_prompt(self, agent_id: str, agent_snapshot: dict[str, Any]) -> str:
         summary = self.list_agents_summary()
         proj = summary.get("project_dir") or self.project_dir
+        def _clip(value: Any, limit: int = 80) -> str:
+            return str(value or "").replace("\n", " ")[:limit]
+
         lines = [
             "# Agentorium GUI Context",
             f"You are running LIVE inside Agentorium GUI (http://127.0.0.1:{_MC_SERVER_PORT}).",
             f"Active project directory: {proj}",
             (
-                f"Your identity: id='{agent_id}', name='{agent_snapshot.get('name', '')}', "
-                f"role='{agent_snapshot.get('role', '')}', parent_id={agent_snapshot.get('parent_id')!r}, "
-                f"model='{agent_snapshot.get('model', '')}', provider='{agent_snapshot.get('provider', '')}', "
-                f"worktree='{agent_snapshot.get('worktree', '')}'."
+                f"Your identity: id='{_clip(agent_id)}', name='{_clip(agent_snapshot.get('name'))}', "
+                f"role='{_clip(agent_snapshot.get('role'))}', parent_id={_clip(agent_snapshot.get('parent_id')) or None!r}, "
+                f"model='{_clip(agent_snapshot.get('model'))}', provider='{_clip(agent_snapshot.get('provider'))}', "
+                f"worktree='{_clip(agent_snapshot.get('worktree'))}'."
             ),
             "",
             "## Live GUI Agent Roster (all agents currently visible in Agentorium):",
         ]
-        for a in summary.get("agents") or []:
+        agents = summary.get("agents") or []
+        used = sum(len(item) + 1 for item in lines)
+        for index, a in enumerate(agents):
             mark = "  <-- YOU" if a.get("id") == agent_id else ""
             route = a.get("route_primary") or a.get("model") or ""
             line = (
-                f"- id='{a['id']}' | name='{a['name']}' | role='{a['role']}' | "
-                f"parent={a.get('parent_id')!r} | status={a.get('status')} | "
-                f"model='{route}' ({a.get('provider', '')}){mark}"
+                f"- id='{_clip(a.get('id'))}' | name='{_clip(a.get('name'))}' | role='{_clip(a.get('role'))}' | "
+                f"parent={_clip(a.get('parent_id')) or None!r} | status={a.get('status')} | "
+                f"model='{_clip(route)}' ({_clip(a.get('provider'))}){mark}"
             )
             snippet = str(a.get("last_agent_message") or "").replace("\n", " ").strip()
             if snippet and a.get("id") != agent_id:
                 line += f" | last_reply='{snippet[:120]}'"
+            used += len(line) + 1
+            if used > MISSION_ROSTER_MAX_CHARS:
+                lines.append(f"- ({len(agents) - index} more agents not listed; call list_agents to see them)")
+                break
             lines.append(line)
         lines.extend([
             "",
@@ -5028,7 +5226,7 @@ class MissionControlState:
             "- `mcp__mission_control__deploy_team` — deploy a full multi-agent harness/team in the Agentorium GUI.",
             "- `mcp__mission_control__send_message_to_agent` — send a task to another GUI agent and optionally wait for its reply.",
             "- `mcp__mission_control__configure_agent` — update an agent's model or Fallback #1/#2/#3 routes.",
-            "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Ingyenes / Fizetős).",
+            "- `mcp__mission_control__list_available_models` — list configured OAuth accounts, pools, and API providers with exact CCR routes and pricing (Free / Paid).",
         ])
         return "\n".join(lines)
 
@@ -5041,6 +5239,8 @@ class MissionControlState:
         cwd: str,
     ) -> None:
         agent_name = agent_snapshot["name"]
+        with self.lock:
+            stop_event = self._active_runs.get(agent_id) or threading.Event()
         session_id = agent_snapshot.get("session_id")
         use_resume = isinstance(session_id, str) and bool(UUID_RE.match(session_id.strip()))
 
@@ -5063,13 +5263,25 @@ class MissionControlState:
         mission_ctx = self._build_mission_context_prompt(agent_id, agent_snapshot)
         mcp_cfg_path = _ensure_mission_mcp_config(agent_id)
 
+        cli_prefix = _claude_command_prefix(claude_bin)
+        if cli_prefix is None:
+            self.append_message(
+                agent_id,
+                "system",
+                "Claude CLI was found only as a script shim, which cannot receive prompts safely. Install the native claude executable.",
+            )
+            with self.lock:
+                self._active_runs.pop(agent_id, None)
+            self.upsert_agent(agent_id, status="Waiting")
+            return
+
         base_cmd = [
-            claude_bin,
+            *cli_prefix,
             "-p",
-            prompt_text,
             "--output-format",
             "stream-json",
             "--verbose",
+            "--include-partial-messages",
             "--append-system-prompt",
             mission_ctx,
             "--system-prompt-snapshot",
@@ -5104,12 +5316,17 @@ class MissionControlState:
             succeeded = False
             timed_out_final = False
             error_bubble_emitted = False
+            stopped = False
 
             for idx, (ccr_route, route_label) in enumerate(chain):
+                if stop_event.is_set():
+                    stopped = True
+                    break
                 has_next = (idx + 1 < len(chain))
-                attempt_timeout = 90.0 if has_next else 180.0
+                attempt_timeout = 120.0 if has_next else 300.0
+                activity: dict[str, bool] = {}
                 if idx > 0:
-                    self.append_message(agent_id, "system", f"⚠ Átváltás Fallback #{idx} modellre: {route_label}")
+                    self.append_message(agent_id, "system", f"⚠ Switching to fallback model #{idx}: {route_label}")
                     self.add_activity("system", f"Fallback #{idx} → {route_label}", agent_id=agent_id, agent_name=agent_name)
                 attempt_base = list(base_cmd)
                 if ccr_route and via_ccr:
@@ -5128,10 +5345,13 @@ class MissionControlState:
                         env,
                         timeout_seconds=attempt_timeout,
                         suppress_error_bubble=has_next,
+                        prompt_text=prompt_text,
+                        activity=activity,
+                        stop_event=stop_event,
                     )
                     if not has_next and is_api_error and error_summary:
                         error_bubble_emitted = True
-                    if exit_code != 0 and use_resume and idx == 0 and not emitted_reply and not is_api_error and "session" in err.lower():
+                    if exit_code != 0 and use_resume and idx == 0 and not emitted_reply and not activity.get("tool_used") and not is_api_error and not stop_event.is_set() and "session" in err.lower():
                         self.append_message(agent_id, "system", "Previous session expired; retrying fresh session...")
                         exit_code, err, emitted_reply, is_api_error, error_summary = self._stream_claude_once(
                             agent_id,
@@ -5141,17 +5361,23 @@ class MissionControlState:
                             env,
                             timeout_seconds=attempt_timeout,
                             suppress_error_bubble=has_next,
+                            prompt_text=prompt_text,
+                            activity=activity,
+                            stop_event=stop_event,
                         )
                         if not has_next and is_api_error and error_summary:
                             error_bubble_emitted = True
                 except subprocess.TimeoutExpired:
+                    if stop_event.is_set():
+                        stopped = True
+                        break
                     is_api_error = False
                     error_summary = ""
-                    if has_next:
+                    if has_next and not activity.get("tool_used"):
                         self.append_message(
                             agent_id,
                             "system",
-                            f"⚠ {route_label} időtúllépés ({int(attempt_timeout)}s) — tovább a következő fallbackre...",
+                            f"⚠ {route_label} timed out ({int(attempt_timeout)}s) — moving on to the next fallback...",
                         )
                         self.add_activity(
                             "system",
@@ -5160,9 +5386,13 @@ class MissionControlState:
                             agent_name=agent_name,
                         )
                         continue
-                    self.append_message(agent_id, "system", f"Claude CLI prompt timed out after {int(attempt_timeout)}s.")
+                    self.append_message(agent_id, "system", "Claude CLI prompt timed out: no output from the CLI for too long.")
                     self.add_activity("system", f"{agent_name} prompt timed out.", agent_id=agent_id, agent_name=agent_name)
                     timed_out_final = True
+                    break
+
+                if stop_event.is_set() and not (exit_code == 0 and emitted_reply and not is_api_error):
+                    stopped = True
                     break
 
                 applog.log(
@@ -5174,13 +5404,22 @@ class MissionControlState:
                     succeeded = True
                     break
 
+                if activity.get("tool_used"):
+                    if has_next:
+                        self.append_message(
+                            agent_id,
+                            "system",
+                            "Not switching to a fallback model: tools already ran, so repeating the prompt could duplicate their effects.",
+                        )
+                    break
+
                 if has_next:
                     if is_api_error and error_summary:
                         reason = error_summary[:160]
                         self.append_message(
                             agent_id,
                             "system",
-                            f"⚠ {route_label} hiba ({reason}) — váltás a következő fallbackre...",
+                            f"⚠ {route_label} error ({reason}) — switching to the next fallback...",
                         )
                         self.add_activity(
                             "system",
@@ -5192,6 +5431,8 @@ class MissionControlState:
 
             if succeeded:
                 self.add_activity("prompt", f"{agent_name} live reply completed.", agent_id=agent_id, agent_name=agent_name)
+            elif stopped:
+                self._report_stopped_run(agent_id, agent_name)
             elif timed_out_final:
                 pass
             elif is_api_error:
@@ -5218,10 +5459,11 @@ class MissionControlState:
             self.append_message(agent_id, "system", f"Claude CLI streaming error: {exc}")
             self.add_activity("system", f"Claude CLI streaming error: {exc}", agent_id=agent_id, agent_name=agent_name)
         finally:
+            with self.lock:
+                self._active_runs.pop(agent_id, None)
             self.upsert_agent(agent_id, status="Waiting")
 
     def start_demo(self) -> dict[str, Any]:
-        # Stop any active demo run cleanly
         self.stop_demo(silent=True)
 
         with self.lock:
@@ -5319,7 +5561,7 @@ class MissionControlState:
         self.broadcast("state_snapshot", self.snapshot())
         self.add_activity(
             "system",
-            "Demo Raj started: Project Manager + 4 specialized subagents spawned.",
+            "Demo Swarm started: Project Manager + 4 specialized subagents spawned.",
             agent_id="pm",
             agent_name="Project Manager",
         )
@@ -5350,14 +5592,13 @@ class MissionControlState:
             if was_running:
                 self.add_activity(
                     "system",
-                    "Demo Raj stopped.",
+                    "Demo Swarm stopped.",
                     agent_id="system",
                     agent_name="System",
                 )
         return {"ok": True, "demo_running": False}
 
     def _sleep_cancelable(self, seconds: float, stop_ev: threading.Event) -> bool:
-        """Sleep up to `seconds`; return True if cancelled."""
         return stop_ev.wait(timeout=seconds)
 
     def _run_demo_swarm(self, run_id: int, stop_ev: threading.Event) -> None:
@@ -5382,7 +5623,6 @@ class MissionControlState:
             return not self._sleep_cancelable(delay, stop_ev)
 
         try:
-            # Wave 1: PM dispatches tasks
             if not step_msg(
                 "pm",
                 "Sprint goal: ship the two-way webhook approval pipeline across 4 isolated Git worktrees.",
@@ -5393,7 +5633,6 @@ class MissionControlState:
             if not step_tool("pm", "Project Manager", "Dispatch", "Assigned tasks to Architecture, Backend, Researcher, QA", 1.2):
                 return
 
-            # Wave 2: Parallel kickoff updates
             if not step_tool("researcher", "Repo Researcher", "Grep", "Scanning hooks/ & server.py for PermissionRequest flow", 1.1):
                 return
             if not step_tool("arch", "Architecture", "Read", "Reviewing SSE event schema & state contracts", 1.1):
@@ -5424,7 +5663,6 @@ class MissionControlState:
             ):
                 return
 
-            # Wave 3: Real interactive PermissionRequest (genuinely waits for Approve/Deny!)
             if not active():
                 return
             perm = self.create_permission_request(
@@ -5441,7 +5679,6 @@ class MissionControlState:
             req_id = perm["request_id"]
             decision = "timeout"
 
-            # Wait up to 120s for user click OR demo stop
             deadline = time.monotonic() + 120.0
             with self.lock:
                 perm_ev = self.permission_events.get(req_id)
@@ -5461,7 +5698,6 @@ class MissionControlState:
             if decision == "timeout":
                 self.resolve_permission(req_id, "timeout", "Demo permission window timed out")
 
-            # Wave 4: Continue based on real decision
             if decision == "allow":
                 if not step_tool("backend", "Backend", "Bash", "pytest tests/test_mission_control.py → 14 passed in 1.82s", 1.8):
                     return
@@ -5550,7 +5786,7 @@ class MissionControlState:
                     return
                 if not step_msg(
                     "pm",
-                    "Demo finished with pending approval timed out. Trigger Demo Raj anytime to retry.",
+                    "Demo finished with pending approval timed out. Trigger Demo Swarm anytime to retry.",
                     status="Waiting",
                     delay=0.4,
                 ):
@@ -5558,7 +5794,7 @@ class MissionControlState:
 
             self.add_activity(
                 "system",
-                f"Demo Raj completed (permission outcome: {decision}).",
+                f"Demo Swarm completed (permission outcome: {decision}).",
                 agent_id="pm",
                 agent_name="Project Manager",
             )
@@ -5584,14 +5820,111 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if "/api/events" in (self.path or ""):
             return
         status = str(args[1]) if len(args) > 1 else ""
-        polled = ("/api/state", "/api/pool", "/api/update/status", "/api/github/status", "/static/")
+        polled = ("/api/state", "/api/pool", "/api/update/status", "/api/github/status", "/api/onboarding/status", "/static/")
         if not (status in ("200", "304") and any(p in (self.path or "") for p in polled)):
             level = "WARN" if status[:1] in ("4", "5") else "INFO"
             applog.log(level, "http", format % args)
         sys.stderr.write(f"[MC] {self.address_string()} - {format % args}\n")
 
+    def _host_allowed(self, netloc: str) -> bool:
+        match = re.fullmatch(r"(\[[^\]]*\]|[^:\[\]]*)(?::([0-9]{1,5}))?", netloc.strip().lower())
+        if not match:
+            return False
+        name = match.group(1)
+        port = int(match.group(2) or 80)
+        if not name or port != int(self.server.server_address[1]):
+            return False
+        if name in ("127.0.0.1", "localhost", "[::1]"):
+            return True
+        bind = str(getattr(self.server, "bind_host", "") or "").strip().lower()
+        if bind in ("", "0.0.0.0", "::"):
+            try:
+                ipaddress.ip_address(name.strip("[]"))
+                return True
+            except ValueError:
+                return name == socket.gethostname().lower()
+        return name in (bind, f"[{bind}]")
+
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        try:
+            parsed = urlparse(origin)
+            hostname = parsed.hostname
+        except ValueError:
+            return False
+        if parsed.scheme != "http" or origin.lower() != f"http://{parsed.netloc}".lower():
+            return False
+        if not self._host_allowed(parsed.netloc):
+            return False
+        bind = str(getattr(self.server, "bind_host", "") or "").strip().lower()
+        if bind in ("", "0.0.0.0", "::") and hostname not in ("127.0.0.1", "localhost", "::1"):
+            return parsed.netloc.lower() == (self.headers.get("Host") or "").strip().lower()
+        return True
+
+    def _reject(self, status: int, message: str) -> None:
+        self.close_connection = True
+        body = json.dumps({"ok": False, "error": message}).encode("utf-8")
+        self._send_bytes(
+            body,
+            "application/json; charset=utf-8",
+            status=status,
+            cors=True,
+            extra_headers={"Connection": "close"},
+        )
+        self._discard_input()
+
+    def _discard_input(self) -> None:
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(0.5)
+            remaining = 16 * 1024 * 1024
+            deadline = time.monotonic() + 3.0
+            while remaining > 0 and time.monotonic() < deadline:
+                chunk = self.rfile.read1(65536)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            pass
+
+    def _accept_request(self) -> bool:
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or not self._host_allowed(hosts[0]):
+            self._reject(HTTPStatus.FORBIDDEN, "Forbidden host")
+            return False
+        if len(self.headers.get_all("Origin") or []) > 1 or not self._origin_allowed():
+            self._reject(HTTPStatus.FORBIDDEN, "Forbidden origin")
+            return False
+        if self.headers.get("Transfer-Encoding") is not None:
+            self._reject(HTTPStatus.BAD_REQUEST, "Transfer-Encoding is not supported")
+            return False
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) > 1 or (lengths and not re.fullmatch(r"[0-9]{1,18}", lengths[0].strip())):
+            self._reject(HTTPStatus.BAD_REQUEST, "Invalid Content-Length")
+            return False
+        length = int(lengths[0]) if lengths else 0
+        if length == 0:
+            return True
+        if self.command != "POST":
+            self._reject(HTTPStatus.BAD_REQUEST, "Request body is not allowed")
+            return False
+        if length > 5 * 1024 * 1024:
+            self._reject(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Payload too large")
+            return False
+        media_type = str(self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if media_type != "application/json":
+            self._reject(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json")
+            return False
+        return True
+
     def _add_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and self._origin_allowed():
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
@@ -5620,28 +5953,23 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                 pass
 
     def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8", "replace")
         self._send_bytes(body, "application/json; charset=utf-8", status=status, cors=True)
 
     def _read_json_body(self) -> dict[str, Any]:
-        length_str = self.headers.get("Content-Length")
-        if not length_str:
-            return {}
-        try:
-            length = int(length_str)
-        except ValueError:
-            raise ValueError("Invalid Content-Length")
+        length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             return {}
-        if length > 5 * 1024 * 1024:
-            raise ValueError("Payload too large")
         raw = self.rfile.read(length)
-        if not raw:
-            return {}
-        parsed = json.loads(raw.decode("utf-8"))
+        if len(raw) != length:
+            raise ValueError("Incomplete request body")
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except RecursionError:
+            raise ValueError("JSON is nested too deeply")
         if not isinstance(parsed, dict):
             raise ValueError("Expected JSON object")
-        return parsed
+        return _clean_json(parsed)
 
     def _serve_file(self, path: Path, fallback_not_found: bool = True) -> None:
         if not path.is_file():
@@ -5692,11 +6020,14 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Ensure root-relative asset references (e.g. /assets/index.js) resolve under /designer/
         html = DESIGNER_ROOT_ATTR_RE.sub(r'\1/designer/\2', html)
         self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8", status=HTTPStatus.OK)
 
     def _handle_sse(self) -> None:
+        if self.command == "HEAD":
+            self.close_connection = True
+            self._send_bytes(b"", "text/event-stream; charset=utf-8", extra_headers={"Connection": "close"})
+            return
         client_q = STATE.register_sse_client()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -5716,23 +6047,57 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
         try:
             snap = json.dumps(STATE.snapshot(), ensure_ascii=False)
-            if not write_raw(f"event: state_snapshot\ndata: {snap}\n\n".encode("utf-8")):
+            if not write_raw(f"event: state_snapshot\ndata: {snap}\n\n".encode("utf-8", "replace")):
                 return
 
             while True:
                 try:
                     event_name, data = client_q.get(timeout=15.0)
+                    if event_name is None:
+                        return
                     payload = json.dumps(data, ensure_ascii=False)
-                    frame = f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8")
+                    frame = f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8", "replace")
                     if not write_raw(frame):
                         return
                 except queue.Empty:
                     if not write_raw(b": keepalive\n\n"):
                         return
         finally:
+            self.close_connection = True
             STATE.unregister_sse_client(client_q)
 
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._response_started = True
+        super().send_response(code, message)
+
+    def _guarded(self, handler: Any) -> None:
+        self._response_started = False
+        try:
+            handler()
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        except Exception as exc:
+            self.close_connection = True
+            applog.exception("http")
+            if self._response_started:
+                return
+            if isinstance(exc, (ValueError, RecursionError)):
+                self._reject(HTTPStatus.BAD_REQUEST, "Bad request")
+            else:
+                self._reject(HTTPStatus.INTERNAL_SERVER_ERROR, "Internal server error")
+
     def do_OPTIONS(self) -> None:
+        self._guarded(self._handle_options)
+
+    def do_GET(self) -> None:
+        self._guarded(self._handle_get)
+
+    def do_POST(self) -> None:
+        self._guarded(self._handle_post)
+
+    def _handle_options(self) -> None:
+        if not self._accept_request():
+            return
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/") or parsed.path in ("/health", "/state", "/registry"):
             self.send_response(HTTPStatus.NO_CONTENT)
@@ -5745,12 +6110,13 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:
         self.do_GET()
 
-    def do_GET(self) -> None:
+    def _handle_get(self) -> None:
+        if not self._accept_request():
+            return
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         query = parse_qs(parsed.query)
 
-        # HTML & static routes
         if path == "/":
             target = STATIC_DIR / "index.html"
             if target.is_file():
@@ -5787,7 +6153,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             self._send_bytes(b"", "image/x-icon", status=HTTPStatus.NO_CONTENT)
             return
 
-        # Claw3D direct HTTP runtime seam endpoints
         if path == "/health":
             snap = STATE.snapshot()
             self._send_json({
@@ -5870,7 +6235,6 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             })
             return
 
-        # API GET routes
         if path == "/api/state":
             self._send_json(STATE.snapshot())
             return
@@ -5918,6 +6282,10 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/worktrees":
             self._send_json(STATE.refresh_worktrees())
+            return
+
+        if path == "/api/onboarding/status":
+            self._send_json(onboarding.status())
             return
 
         if path == "/api/github/status":
@@ -5979,20 +6347,29 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
         )
 
-    def do_POST(self) -> None:
+    def _handle_post(self) -> None:
+        if not self._accept_request():
+            return
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
 
         try:
             body = self._read_json_body()
         except (ValueError, json.JSONDecodeError) as exc:
-            self._send_json({"ok": False, "error": f"Invalid JSON body: {exc}"}, status=HTTPStatus.BAD_REQUEST)
+            self._reject(HTTPStatus.BAD_REQUEST, f"Invalid JSON body: {exc}")
             return
 
-        if path.startswith(("/api/github/", "/api/log/")):
-            origin = self.headers.get("Origin")
-            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
-                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
+        if path.startswith(("/api/github/", "/api/log/", "/api/onboarding/")):
+            if path == "/api/onboarding/install":
+                self._send_json(onboarding.install(str(body.get("component") or "")))
+                return
+            if path == "/api/onboarding/start-services":
+                start_setup_services()
+                self._send_json({"ok": True})
+                return
+            if path == "/api/onboarding/complete":
+                onboarding.set_completed(True)
+                self._send_json({"ok": True})
                 return
             if path == "/api/github/login":
                 self._send_json(github_auth.start())
@@ -6007,16 +6384,11 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/log/open":
                 applog.LOG_DIR.mkdir(parents=True, exist_ok=True)
                 if os.name == "nt":
-                    os.startfile(applog.LOG_DIR)  # type: ignore[attr-defined]
+                    os.startfile(applog.LOG_DIR)
                 self._send_json({"ok": True})
                 return
 
         if path.startswith("/api/update/"):
-            # Installing code must not be triggerable by a foreign web page.
-            origin = self.headers.get("Origin")
-            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
-                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
-                return
             if path == "/api/update/check":
                 self._send_json(UPDATER.check())
                 return
@@ -6024,18 +6396,18 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(UPDATER.install())
                 return
             if path == "/api/update/settings":
+                interval = body.get("interval_hours")
+                if interval is not None and (isinstance(interval, bool) or not isinstance(interval, (int, float))):
+                    self._send_json({"ok": False, "error": "interval_hours must be a number."}, status=HTTPStatus.BAD_REQUEST)
+                    return
                 UPDATER.save_settings({k: body.get(k) for k in ("auto_update", "interval_hours")})
                 self._send_json(UPDATER.payload())
                 return
 
         if path in ("/api/report/preview", "/api/report/send"):
-            origin = self.headers.get("Origin")
-            if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
-                self._send_json({"ok": False, "error": "Forbidden origin"}, status=HTTPStatus.FORBIDDEN)
-                return
             report = _report_for_message(body)
             if report is None:
-                self._send_json({"ok": False, "error": "A hibaüzenet már nem található."}, status=HTTPStatus.NOT_FOUND)
+                self._send_json({"ok": False, "error": "The error message no longer exists."}, status=HTTPStatus.NOT_FOUND)
                 return
             if path == "/api/report/preview":
                 self._send_json({"ok": True, "report": report, "configured": reporter.configured()})
@@ -6083,6 +6455,15 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/agents":
             agent = STATE.create_agent(body)
             self._send_json({"ok": True, "agent": agent}, status=HTTPStatus.CREATED)
+            return
+
+        if path.startswith("/api/agents/") and path.endswith("/stop"):
+            aid = path[len("/api/agents/"):-len("/stop")].strip("/")
+            result = STATE.stop_agent(aid)
+            if result is None:
+                self._send_json({"ok": False, "error": f"Unknown agent_id: {aid}"}, status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(result)
             return
 
         if path == "/api/project":
@@ -6146,6 +6527,9 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/settings/api-keys":
             raw_updates = body.get("keys") if isinstance(body.get("keys"), dict) else {}
             raw_clears = body.get("clear") if isinstance(body.get("clear"), list) else []
+            if any(_has_control_chars(str(v or "").strip()) for v in raw_updates.values()):
+                self._send_json({"ok": False, "error": "API keys and URLs must not contain control characters."}, status=HTTPStatus.BAD_REQUEST)
+                return
             changed = _update_dotenv_file(raw_updates, raw_clears)
             do_sync = body.get("sync", True)
             sync_res = _sync_and_reload_ccr() if do_sync else {"ok": True, "skipped": True}
@@ -6207,6 +6591,10 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             raw_models = body.get("models")
             entry_id = str(body.get("entry_id") or "").strip()
 
+            if _has_control_chars(api_key) or _has_control_chars(base_url):
+                self._send_json({"ok": False, "error": "API keys and URLs must not contain control characters."}, status=HTTPStatus.BAD_REQUEST)
+                return
+
             spec = _API_CATALOG_MAP.get(provider_id)
             if not spec:
                 self._send_json({"ok": False, "error": f"Unknown API provider: {provider_id}"}, status=HTTPStatus.BAD_REQUEST)
@@ -6224,6 +6612,11 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                 updates: dict[str, str] = {}
                 env_key = spec.get("env_key", "")
                 url_env_key = spec.get("url_env_key", "")
+                if spec.get("needs_url") and base_url and url_env_key and env_key and not api_key and os.environ.get(env_key):
+                    current_url = os.environ.get(url_env_key, "") or str(spec.get("base_url") or "")
+                    if current_url and _endpoint_changed(current_url, base_url):
+                        self._send_json({"ok": False, "error": "Enter the API key again for the new endpoint host."}, status=HTTPStatus.BAD_REQUEST)
+                        return
                 if api_key and env_key:
                     updates[env_key] = api_key
                 if spec.get("needs_url") and base_url and url_env_key:
@@ -6246,23 +6639,28 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
                     None,
                 )
                 if existing is None and not api_key:
-                    self._send_json({"ok": False, "error": "Add meg az API kulcsot!"}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "Enter the API key."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 final_url = base_url or (existing.get("api_base_url", "") if existing else spec.get("base_url", ""))
                 if not final_url.startswith(("http://", "https://")):
-                    self._send_json({"ok": False, "error": "Érvényes http:// vagy https:// Endpoint URL szükséges."}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "A valid http:// or https:// endpoint URL is required."}, status=HTTPStatus.BAD_REQUEST)
+                    return
+
+                if existing is not None and not api_key and _endpoint_changed(str(existing.get("api_base_url") or ""), final_url):
+                    self._send_json({"ok": False, "error": "Enter the API key again for the new endpoint host."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 final_models = models_list or (existing.get("models") if existing else list(spec.get("models") or []))
                 if not final_models:
-                    self._send_json({"ok": False, "error": "Adj meg legalább egy modellnevet."}, status=HTTPStatus.BAD_REQUEST)
+                    self._send_json({"ok": False, "error": "Enter at least one model name."}, status=HTTPStatus.BAD_REQUEST)
                     return
 
                 if existing is not None:
                     eid = str(existing["id"])
                     env_key = str(existing["env_key"])
-                    existing["label"] = custom_label
+                    if "label" in body:
+                        existing["label"] = custom_label
                     existing["api_base_url"] = final_url
                     existing["models"] = final_models
                 else:
@@ -6385,8 +6783,12 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
 
 
 class MissionHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], handler_class: Any, bind_and_activate: bool = True) -> None:
+        self.bind_host = str(server_address[0])
+        super().__init__(server_address, handler_class, bind_and_activate)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         if not isinstance(sys.exc_info()[1], ConnectionError):
@@ -6394,7 +6796,6 @@ class MissionHTTPServer(ThreadingHTTPServer):
 
 
 def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServer:
-    """Create and return a configured MissionHTTPServer instance."""
     global _MC_SERVER_PORT
     applog.install()
     load_dotenv()
@@ -6407,7 +6808,6 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> MissionHTTPServe
 
 
 def _report_for_message(body: dict[str, Any]) -> str | None:
-    """Build a report from a stored error message; clients only add a note."""
     agent_id = str(body.get("agent_id") or "")
     message_id = str(body.get("message_id") or "")
     with STATE.lock:
@@ -6425,7 +6825,6 @@ def _report_for_message(body: dict[str, Any]) -> str | None:
 
 
 def _agents_busy() -> bool:
-    """True while restarting would interrupt work or an OAuth login."""
     snap = STATE.snapshot()
     if any(str(p.get("status", "")).lower() == "pending" for p in snap.get("permissions") or []):
         return True

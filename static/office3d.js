@@ -1,6 +1,9 @@
 import * as THREE from './vendor/three/three.module.js';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
 
+const tr = (key, params) => (window.I18N ? window.I18N.t(key, params) : key);
+const trOr = (key, fallback) => (window.I18N && window.I18N.has(key) ? tr(key) : fallback);
+
 (() => {
   'use strict';
 
@@ -44,12 +47,10 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
   const SKIN_PALETTE = [0xf2c9a5, 0xe3b18a, 0xc88d65, 0xf6d7bd, 0x9f6b47];
   const PANTS_PALETTE = [0x1e293b, 0x334155, 0x1f2937, 0x27272a, 0x1e3a5f];
 
-  // Room dimensions: X in [-12, 12], Z in [-8.5, 8.5]
   const ROOM_W = 24;
   const ROOM_D = 17;
   const WALL_H = 5.4;
 
-  // 10 workstation slots: 0 = Executive Lead, 1..8 = 2 rows of 4 modern L-desks, 9 = Conference pod
   const DESK_SLOTS = [
     { x: -1.5, z: -5.1, rotY: 0, isLead: true, label: 'LEAD' },
     { x: -6.0, z: -0.7, rotY: 0, isLead: false, label: 'A1' },
@@ -94,7 +95,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
     let shirt = SHIRT_PALETTE[h % SHIRT_PALETTE.length];
     let hair = HAIR_PALETTE[(h >>> 4) % HAIR_PALETTE.length];
-    let hairStyle = (h >>> 8) % 5; // 0 crop, 1 spiky, 2 bob, 3 puff, 4 beanie
+    let hairStyle = (h >>> 8) % 5;
     let skin = SKIN_PALETTE[(h >>> 12) % SKIN_PALETTE.length];
     let pants = PANTS_PALETTE[(h >>> 16) % PANTS_PALETTE.length];
     let accessory = null;
@@ -142,7 +143,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         const idx = Math.abs(row * 5 + Math.floor(x / 128) * 3) % tones.length;
         g.fillStyle = tones[idx];
         g.fillRect(x + offset, y + 1, 126, plankH - 2);
-        // Subtle grain lines
         g.fillStyle = 'rgba(255, 224, 190, 0.035)';
         g.fillRect(x + offset + 2, y + 7, 120, 2);
         g.fillStyle = 'rgba(10, 6, 4, 0.08)';
@@ -194,14 +194,12 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     g.fillStyle = sky;
     g.fillRect(0, 0, 512, 256);
 
-    // Moon glow
     const moonGlow = g.createRadialGradient(110, 58, 6, 110, 58, 68);
     moonGlow.addColorStop(0, 'rgba(254, 240, 138, 0.35)');
     moonGlow.addColorStop(1, 'rgba(254, 240, 138, 0)');
     g.fillStyle = moonGlow;
     g.fillRect(0, 0, 220, 150);
 
-    // Crescent moon
     g.fillStyle = '#fef08a';
     g.beginPath();
     g.arc(110, 58, 16, 0, Math.PI * 2);
@@ -211,7 +209,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     g.arc(117, 53, 14, 0, Math.PI * 2);
     g.fill();
 
-    // Stars
     for (let i = 0; i < 48; i++) {
       const sx = (i * 97 + 19) % 508;
       const sy = (i * 53 + 11) % 120;
@@ -220,7 +217,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       g.fillRect(sx, sy, sz, sz);
     }
 
-    // Distant skyline layer
     const far = [
       { x: 0, w: 54, h: 118 },
       { x: 48, w: 66, h: 146 },
@@ -237,7 +233,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       g.fillRect(b.x, 256 - b.h, b.w, b.h);
     }
 
-    // Foreground towers with glowing windows
     const towers = [
       { x: 8, w: 46, h: 100, c: '#081024' },
       { x: 64, w: 58, h: 136, c: '#0a142d' },
@@ -251,7 +246,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     towers.forEach((b, ti) => {
       g.fillStyle = b.c;
       g.fillRect(b.x, 256 - b.h, b.w, b.h);
-      // Aviation beacon on tall buildings
       if (b.h > 150) {
         g.fillStyle = '#334155';
         g.fillRect(b.x + b.w / 2 - 1, 256 - b.h - 14, 2, 14);
@@ -320,7 +314,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         g.fillStyle = colors[(idx + row) % colors.length];
         g.fillRect(6 + indent, y, Math.min(w, 116 - indent), 4);
       }
-      // Cursor blink
       if (Math.sin(t * 9) > 0) {
         g.fillStyle = '#67e8f9';
         g.fillRect(14, 70, 8, 5);
@@ -398,7 +391,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     let elapsed = 0;
     let monitorTick = 0;
 
-    // UI DOM elements (all text via textContent — XSS-safe!)
     let rootEl = null;
     let bubbleLayer = null;
     let tooltipEl = null;
@@ -407,7 +399,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     let overflowEl = null;
     let lastLegendKey = '';
 
-    // State snapshot
     let state = {
       agents: [],
       permissions: [],
@@ -418,7 +409,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     const slotAssignments = new Map();
     let overflowCount = 0;
 
-    // Interactive raycasting
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     const pickables = [];
@@ -426,10 +416,8 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     let hoveredInfo = null;
     let lastPointerScreen = { x: 0, y: 0 };
 
-    // Camera transition state
     let camAnim = null;
 
-    // Scene object registries
     const deskObjects = [];
     const serverLeds = [];
     const serverGroupRef = { group: null };
@@ -438,10 +426,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     const pingPongRef = { ball: null };
     const steamParticles = [];
     const sparkParticles = [];
-    const bubbles = new Map(); // agentId -> { el, nameEl, subEl, badgeEl, lastMode }
+    const bubbles = new Map();
     const tempProj = new THREE.Vector3();
 
-    // Shared tracked geometries/materials/textures for clean dispose
     const disposables = [];
     function track(obj) {
       disposables.push(obj);
@@ -540,13 +527,12 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       g.fillStyle = '#94a3b8';
       g.fillRect(24, 60, 464, 3);
 
-      // Hierarchy diagram
       g.fillStyle = '#2563eb';
       g.fillRect(216, 78, 80, 32);
       g.fillStyle = '#ffffff';
       g.font = 'bold 16px ui-monospace, Menlo, monospace';
       g.textAlign = 'center';
-      g.fillText('LEAD', 256, 100);
+      g.fillText(tr('office.lead'), 256, 100);
       g.textAlign = 'left';
 
       g.strokeStyle = '#475569';
@@ -569,13 +555,12 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         g.fillRect(nx - 34, 146, 68, 28);
       });
 
-      // Bottom KPI row
       g.font = 'bold 24px ui-monospace, Menlo, monospace';
       const items = [
-        { label: `RUN ${counts.running}`, col: '#059669', x: 26 },
-        { label: `BLK ${counts.blocked}`, col: counts.blocked > 0 ? '#dc2626' : '#64748b', x: 152 },
-        { label: `DONE ${counts.completed}`, col: '#0284c7', x: 278 },
-        { label: `TOT ${counts.total}`, col: '#334155', x: 406 },
+        { label: tr('office.boardRun', { count: counts.running }), col: '#059669', x: 26 },
+        { label: tr('office.boardBlocked', { count: counts.blocked }), col: counts.blocked > 0 ? '#dc2626' : '#64748b', x: 152 },
+        { label: tr('office.boardDone', { count: counts.completed }), col: '#0284c7', x: 278 },
+        { label: tr('office.boardTotal', { count: counts.total }), col: '#334155', x: 406 },
       ];
       for (const it of items) {
         g.fillStyle = it.col;
@@ -587,7 +572,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     }
 
     function buildRoom() {
-      // Soft floor slab / cutaway plinth
       const slabGeo = track(new THREE.BoxGeometry(ROOM_W + 0.6, 0.85, ROOM_D + 0.6));
       const slabMat = track(
         new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.78, metalness: 0.18 })
@@ -597,7 +581,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       slab.receiveShadow = true;
       scene.add(slab);
 
-      // Subtle glowing cyan rim under slab edge
       const trimGeo = track(new THREE.BoxGeometry(ROOM_W + 0.68, 0.08, ROOM_D + 0.68));
       const trimMat = track(
         new THREE.MeshStandardMaterial({
@@ -611,7 +594,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       trim.position.set(0, -0.1, 0);
       scene.add(trim);
 
-      // Main oak parquet floor
       const oakTex = track(makeOakFloorTexture());
       const floorGeo = track(new THREE.BoxGeometry(ROOM_W, 0.06, ROOM_D));
       const floorMat = track(
@@ -622,7 +604,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       floor.receiveShadow = true;
       scene.add(floor);
 
-      // Slate tile zone in server bay (back-right)
       const slateTex = track(makeSlateTileTexture());
       const bayGeo = track(new THREE.BoxGeometry(6.4, 0.03, 5.4));
       const bayMat = track(
@@ -633,7 +614,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       bay.receiveShadow = true;
       scene.add(bay);
 
-      // Subtle glowing data bus conduit lines connecting server rack to desk rows
       const lineMat = track(
         new THREE.MeshStandardMaterial({
           color: 0x0284c7,
@@ -654,7 +634,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         scene.add(mesh);
       }
 
-      // Executive area rug under Lead desk
       const rugOuter = new THREE.Mesh(
         track(new THREE.BoxGeometry(4.6, 0.025, 3.3)),
         track(new THREE.MeshStandardMaterial({ color: 0x253252, roughness: 0.92 }))
@@ -679,7 +658,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       rugInner.receiveShadow = true;
       scene.add(rugInner);
 
-      // Back walls (North + West cutaway)
       const wallMatN = track(
         new THREE.MeshStandardMaterial({ color: 0x161f33, roughness: 0.88, metalness: 0.08 })
       );
@@ -705,7 +683,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       westWall.castShadow = true;
       scene.add(westWall);
 
-      // Wall top coping trim
       const capN = new THREE.Mesh(track(new THREE.BoxGeometry(ROOM_W + 0.65, 0.18, 0.5)), copingMat);
       capN.position.set(0, WALL_H + 0.05, -ROOM_D / 2 - 0.17);
       scene.add(capN);
@@ -713,7 +690,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       capW.position.set(-ROOM_W / 2 - 0.17, WALL_H + 0.05, 0);
       scene.add(capW);
 
-      // Baseboards
       const bbN = new THREE.Mesh(track(new THREE.BoxGeometry(ROOM_W + 0.1, 0.24, 0.08)), baseMat);
       bbN.position.set(0, 0.12, -ROOM_D / 2 + 0.02);
       scene.add(bbN);
@@ -721,7 +697,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       bbW.position.set(-ROOM_W / 2 + 0.02, 0.12, 0);
       scene.add(bbW);
 
-      // Subtle glowing night-city skyline window on West wall
       const skyTex = track(makeSkylineTexture());
       const winFrameMat = track(
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.4 })
@@ -738,7 +713,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       winGlass.position.set(-ROOM_W / 2 + 0.15, 3.05, -3.5);
       scene.add(winGlass);
 
-      // Mullions
       const mulV = new THREE.Mesh(track(new THREE.BoxGeometry(0.06, 2.95, 0.08)), winFrameMat);
       mulV.position.set(-ROOM_W / 2 + 0.16, 3.05, -3.5);
       scene.add(mulV);
@@ -746,7 +720,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       mulH.position.set(-ROOM_W / 2 + 0.16, 3.05, -3.5);
       scene.add(mulH);
 
-      // Subtle window moonlight wash on floor
       const moonFloor = new THREE.Mesh(
         track(new THREE.PlaneGeometry(5.6, 6.2)),
         track(
@@ -762,7 +735,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       moonFloor.position.set(-8.9, 0.014, -3.5);
       scene.add(moonFloor);
 
-      // Neon `</>` sign on West wall above coffee bar
       const neonTex = track(makeNeonTexture());
       const neon = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.12, 1.05, 2.6)),
@@ -773,7 +745,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       neon.position.set(-ROOM_W / 2 + 0.08, 3.7, 1.6);
       scene.add(neon);
 
-      // Live Whiteboard on North wall
       const wbCanvas = document.createElement('canvas');
       wbCanvas.width = 512;
       wbCanvas.height = 256;
@@ -801,7 +772,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       scene.add(wbFace);
       pickables.push(wbFace);
 
-      // Marker tray
       const tray = new THREE.Mesh(
         track(new THREE.BoxGeometry(4.2, 0.08, 0.22)),
         track(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.4, metalness: 0.6 }))
@@ -809,7 +779,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       tray.position.set(-4.3, 1.72, -ROOM_D / 2 + 0.18);
       scene.add(tray);
 
-      // Modern wall clock on North wall
       const clockGroup = new THREE.Group();
       clockGroup.position.set(1.8, 3.55, -ROOM_D / 2 + 0.08);
       const clockRim = new THREE.Mesh(
@@ -849,7 +818,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       clockHandsRef.sec = secPivot;
       scene.add(clockGroup);
 
-      // Frosted glass partition separating Server/Conference wing from desk zone
       const partFrameMat = track(
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.65 })
       );
@@ -885,7 +853,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       const grp = new THREE.Group();
       grp.position.set(8.6, 0, -6.2);
 
-      // Subtle floor halo under rack
       const glowRing = new THREE.Mesh(
         track(new THREE.RingGeometry(1.0, 1.65, 28)),
         track(
@@ -902,7 +869,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       glowRing.position.y = 0.04;
       grp.add(glowRing);
 
-      // Cabinet body
       const cabMat = track(
         new THREE.MeshStandardMaterial({ color: 0x161f33, roughness: 0.42, metalness: 0.65 })
       );
@@ -914,7 +880,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       grp.add(cab);
       pickables.push(cab);
 
-      // Dark glass front bay
       const bay = new THREE.Mesh(
         track(new THREE.BoxGeometry(1.86, 3.25, 0.08)),
         track(new THREE.MeshStandardMaterial({ color: 0x060b16, roughness: 0.25, metalness: 0.7 }))
@@ -924,7 +889,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       grp.add(bay);
       pickables.push(bay);
 
-      // Top ventilation fan rings
       const ventMat = track(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }));
       for (const fx of [-0.5, 0.5]) {
         const fan = new THREE.Mesh(track(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 18)), ventMat);
@@ -932,7 +896,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         grp.add(fan);
       }
 
-      // 12 live LED blade bars representing snapshot.pool
       const bladeMat = track(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
       const ledGeo = track(new THREE.BoxGeometry(0.24, 0.1, 0.06));
       const barGeo = track(new THREE.BoxGeometry(1.12, 0.075, 0.05));
@@ -1037,7 +1000,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     }
 
     function buildLoungeAndAmenities() {
-      // Coffee & Espresso Bar along West wall
       const barGrp = new THREE.Group();
       barGrp.position.set(-10.8, 0, 1.5);
       const cab = new THREE.Mesh(
@@ -1057,7 +1019,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       top.castShadow = true;
       barGrp.add(top);
 
-      // Espresso machine
       const esp = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.68, 0.7, 0.85)),
         track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.72 }))
@@ -1072,7 +1033,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       espLed.position.set(0.25, 1.58, -0.25);
       barGrp.add(espLed);
 
-      // Ceramic mugs
       for (const mz of [0.35, 0.72]) {
         const mug = new THREE.Mesh(
           track(new THREE.CylinderGeometry(0.09, 0.09, 0.18, 10)),
@@ -1083,7 +1043,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       }
       scene.add(barGrp);
 
-      // Subtle rising coffee steam particles
       const steamGeo = track(new THREE.SphereGeometry(0.07, 6, 6));
       for (let i = 0; i < 8; i++) {
         const sm = track(
@@ -1095,7 +1054,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         steamParticles.push({ mesh: p, mat: sm, phase: i * 0.8 });
       }
 
-      // Cozy Sofa & Coffee Table Lounge (South-West corner)
       const lounge = new THREE.Group();
       lounge.position.set(-9.2, 0, 5.7);
 
@@ -1109,7 +1067,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       const sofaMat = track(new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.88 }));
       const cushionMat = track(new THREE.MeshStandardMaterial({ color: 0x3730a3, roughness: 0.84 }));
-      // Sofa seat & back
       const sSeat = new THREE.Mesh(track(new THREE.BoxGeometry(1.1, 0.45, 2.75)), sofaMat);
       sSeat.position.set(-0.9, 0.28, 0);
       sSeat.castShadow = true;
@@ -1124,7 +1081,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         arm.castShadow = true;
         lounge.add(arm);
       }
-      // Throw pillows
       const pil1 = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.22, 0.36, 0.42)),
         track(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.9 }))
@@ -1140,7 +1096,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       pil2.rotation.z = -0.25;
       lounge.add(pil2);
 
-      // Low walnut coffee table
       const cTableTop = new THREE.Mesh(
         track(new THREE.BoxGeometry(1.15, 0.1, 1.85)),
         track(new THREE.MeshStandardMaterial({ color: 0x5c3d2e, roughness: 0.65 }))
@@ -1158,7 +1113,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         }
       }
 
-      // Warm floor lamp beside sofa
       const lampPole = new THREE.Mesh(
         track(new THREE.CylinderGeometry(0.04, 0.05, 2.3, 8)),
         track(new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.35 }))
@@ -1181,7 +1135,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       scene.add(lounge);
 
-      // Executive Conference Table (East-center)
       const conf = new THREE.Group();
       conf.position.set(8.6, 0, -0.4);
       const confTop = new THREE.Mesh(
@@ -1199,7 +1152,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         conf.add(leg);
       }
 
-      // Conference glow strip in center
       const confPad = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.55, 0.03, 1.1)),
         track(
@@ -1213,7 +1165,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       confPad.position.y = 1.0;
       conf.add(confPad);
 
-      // 3 sleek accent chairs around opposite sides of conference table
       const chairPositions = [
         { x: -1.55, z: -1.1, r: Math.PI / 2 },
         { x: -1.55, z: 1.1, r: Math.PI / 2 },
@@ -1227,7 +1178,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       }
       scene.add(conf);
 
-      // Ping-Pong Break Table (South-East corner)
       const pp = new THREE.Group();
       pp.position.set(8.6, 0, 4.9);
 
@@ -1240,7 +1190,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       ppTop.receiveShadow = true;
       pp.add(ppTop);
 
-      // White edge markings & center line
       const lineW = track(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
       const midLine = new THREE.Mesh(track(new THREE.BoxGeometry(3.48, 0.02, 0.04)), lineW);
       midLine.position.y = 0.94;
@@ -1255,7 +1204,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         b.position.set(bx, 0.94, 0);
         pp.add(b);
       }
-      // Net
       const net = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.04, 0.28, 2.15)),
         track(
@@ -1269,7 +1217,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       );
       net.position.y = 1.07;
       pp.add(net);
-      // Legs
       for (const lx of [-1.3, 1.3]) {
         for (const lz of [-0.72, 0.72]) {
           const leg = new THREE.Mesh(track(new THREE.BoxGeometry(0.1, 0.84, 0.1)), legMat);
@@ -1277,7 +1224,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
           pp.add(leg);
         }
       }
-      // Bouncing orange ping-pong ball
       const ball = new THREE.Mesh(
         track(new THREE.SphereGeometry(0.075, 10, 10)),
         track(
@@ -1292,7 +1238,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       pp.add(ball);
       pingPongRef.ball = ball;
 
-      // Two tiny paddles resting on table
       const padRed = new THREE.Mesh(
         track(new THREE.CylinderGeometry(0.14, 0.14, 0.04, 10)),
         track(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.6 }))
@@ -1308,7 +1253,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       scene.add(pp);
 
-      // Potted plants around room
       buildPlant(-10.7, -7.2, 1.15);
       buildPlant(10.8, -7.4, 1.0);
       buildPlant(10.8, 7.2, 1.1);
@@ -1344,7 +1288,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       const pantsMat = track(new THREE.MeshStandardMaterial({ color: look.pants, roughness: 0.85 }));
       const hairMat = track(new THREE.MeshStandardMaterial({ color: look.hair, roughness: 0.8 }));
 
-      // Seated thighs + shins
       const legGeo = track(new THREE.BoxGeometry(0.22, 0.22, 0.48));
       const legL = new THREE.Mesh(legGeo, pantsMat);
       legL.position.set(-0.15, 0.6, 0.12);
@@ -1353,7 +1296,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       legR.position.set(0.15, 0.6, 0.12);
       root.add(legR);
 
-      // Torso (hoodie)
       const bodyPivot = new THREE.Group();
       bodyPivot.position.set(0, 0.72, -0.04);
       const torso = new THREE.Mesh(track(new THREE.BoxGeometry(0.62, 0.68, 0.36)), shirtMat);
@@ -1361,7 +1303,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       torso.castShadow = true;
       bodyPivot.add(torso);
 
-      // Lead golden tie
       if (look.accessory === 'tie' || isLead) {
         const tie = new THREE.Mesh(
           track(new THREE.BoxGeometry(0.08, 0.38, 0.04)),
@@ -1371,7 +1312,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         bodyPivot.add(tie);
       }
 
-      // Arms reaching forward toward keyboard
       const armGeo = track(new THREE.BoxGeometry(0.16, 0.16, 0.52));
       const handGeo = track(new THREE.BoxGeometry(0.13, 0.11, 0.13));
 
@@ -1399,7 +1339,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       rightArmPivot.add(rightHand);
       bodyPivot.add(rightArmPivot);
 
-      // Head group
       const headPivot = new THREE.Group();
       headPivot.position.set(0, 0.72, 0.0);
       const head = new THREE.Mesh(track(new THREE.BoxGeometry(0.54, 0.52, 0.5)), skinMat);
@@ -1407,7 +1346,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       head.castShadow = true;
       headPivot.add(head);
 
-      // Eyes
       const eyeMat = track(new THREE.MeshBasicMaterial({ color: 0x0f172a }));
       const eyeGeo = track(new THREE.BoxGeometry(0.075, 0.09, 0.03));
       const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
@@ -1416,7 +1354,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       eyeR.position.set(0.12, 0.27, 0.25);
       headPivot.add(eyeL, eyeR);
 
-      // Hairstyles
       if (look.hairStyle === 0) {
         const cap = new THREE.Mesh(track(new THREE.BoxGeometry(0.58, 0.19, 0.54)), hairMat);
         cap.position.set(0, 0.49, -0.02);
@@ -1463,7 +1400,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         headPivot.add(brim);
       }
 
-      // Accessories
       if (look.accessory === 'glasses') {
         const frameMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
         const gL = new THREE.Mesh(track(new THREE.BoxGeometry(0.18, 0.13, 0.03)), frameMat);
@@ -1514,7 +1450,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       const dw = slot.isLead ? 2.55 : slot.isConfPod ? 1.85 : 2.18;
       const dd = slot.isLead ? 1.08 : 0.96;
 
-      // Status floor ring (glowing aura)
       const statusRingMat = track(
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
@@ -1532,7 +1467,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       statusRing.position.set(0, 0.04, 0);
       grp.add(statusRing);
 
-      // Selected bright cyan double ring
       const selRingMat = track(
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
@@ -1550,7 +1484,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       selRing.position.set(0, 0.05, 0);
       grp.add(selRing);
 
-      // Desk tabletop + modern dark steel legs (skip full desk for conference pod)
       const topMat = track(
         new THREE.MeshStandardMaterial({
           color: slot.isLead ? 0x6b4730 : 0x3b3130,
@@ -1571,13 +1504,11 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         grp.add(top);
         pickables.push(top);
 
-        // L-desk subtle side wing for executive & standard look
         const wing = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.09, slot.isLead ? 0.95 : 0.72)), topMat);
         wing.position.set(dw / 2 - 0.23, 0.935, -0.35);
         wing.castShadow = true;
         grp.add(wing);
 
-        // Legs
         for (const lx of [-dw / 2 + 0.12, dw / 2 - 0.12]) {
           for (const lz of [-dd / 2 + 0.26, dd / 2 + 0.04]) {
             const leg = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 0.92, 0.08)), legMat);
@@ -1586,7 +1517,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
           }
         }
 
-        // Desk gold executive plaque for Lead
         if (slot.isLead) {
           const plaque = new THREE.Mesh(
             track(new THREE.BoxGeometry(0.48, 0.12, 0.12)),
@@ -1597,7 +1527,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         }
       }
 
-      // Keyboard
       const kbMat = track(
         new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x0f172a, emissiveIntensity: 0.2 })
       );
@@ -1605,7 +1534,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       kb.position.set(0, 1.01, -0.02);
       grp.add(kb);
 
-      // Dual angled monitors (facing -Z toward seated agent AND slightly readable from isometric camera!)
       const monA = makeMonitorCanvas();
       const monB = makeMonitorCanvas();
       track(monA.tex);
@@ -1629,14 +1557,12 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         bezel.position.y = 0.42;
         bezel.castShadow = true;
         mg.add(bezel);
-        // Front screen (facing agent)
         const scrFront = new THREE.Mesh(
           track(new THREE.PlaneGeometry(0.69, 0.41)),
           track(new THREE.MeshBasicMaterial({ map: mc.m.tex }))
         );
         scrFront.position.set(0, 0.42, 0.028);
         mg.add(scrFront);
-        // Back glow strip so isometric viewer sees live monitor status color immediately!
         const scrBack = new THREE.Mesh(
           track(new THREE.PlaneGeometry(0.69, 0.41)),
           track(new THREE.MeshBasicMaterial({ map: mc.m.tex }))
@@ -1648,7 +1574,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       }
       if (!slot.isConfPod) grp.add(monGroup);
 
-      // Desk lamp
       const lampBulbMat = track(
         new THREE.MeshStandardMaterial({
           color: 0x334155,
@@ -1670,12 +1595,10 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         grp.add(lHead);
       }
 
-      // Ergonomic swivel chair behind desk
       const chair = buildMiniChair(slot.isLead ? 0x5b21b6 : 0x26324b);
       chair.position.set(0, 0, -0.68);
       grp.add(chair);
 
-      // Invisible generous hit box for easy clicking on desk/agent
       const hitMesh = new THREE.Mesh(
         track(new THREE.BoxGeometry(slot.isLead ? 2.6 : 2.1, 2.6, 2.1)),
         track(new THREE.MeshBasicMaterial({ visible: false }))
@@ -1685,7 +1608,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       grp.add(hitMesh);
       pickables.push(hitMesh);
 
-      // Blocked bouncing red `!` octahedron diamond
       const alertDiamond = new THREE.Mesh(
         track(new THREE.OctahedronGeometry(0.26, 0)),
         track(
@@ -1701,7 +1623,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       alertDiamond.visible = false;
       grp.add(alertDiamond);
 
-      // Completed emerald checkmark gem
       const doneGem = new THREE.Mesh(
         track(new THREE.OctahedronGeometry(0.2, 0)),
         track(
@@ -1717,7 +1638,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       doneGem.visible = false;
       grp.add(doneGem);
 
-      // Character anchor
       const charAnchor = new THREE.Group();
       charAnchor.position.set(0, 0, -0.62);
       grp.add(charAnchor);
@@ -1829,7 +1749,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         drawMonitorScreen(d.monB, status, elapsed + 0.8, (look.seed >> 8) & 0xff, true);
       }
 
-      // Remove stale floating bubbles
       const liveIds = new Set((state.agents || []).map((a) => a.id));
       for (const [id, b] of bubbles.entries()) {
         if (!liveIds.has(id)) {
@@ -1848,10 +1767,10 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       legendEl.replaceChildren();
       const entries = [
-        { dot: '#34d399', label: `Run ${c.running}` },
-        { dot: '#38bdf8', label: `Wait ${c.waiting}` },
-        { dot: '#f87171', label: `Block ${c.blocked}` },
-        { dot: '#4ade80', label: `Done ${c.completed}` },
+        { dot: '#34d399', label: tr('office.legendRun', { count: c.running }) },
+        { dot: '#38bdf8', label: tr('office.legendWait', { count: c.waiting }) },
+        { dot: '#f87171', label: tr('office.legendBlock', { count: c.blocked }) },
+        { dot: '#4ade80', label: tr('office.legendDone', { count: c.completed }) },
       ];
       for (const e of entries) {
         const span = document.createElement('span');
@@ -1864,7 +1783,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       }
       if (overflowEl) {
         if (overflowCount > 0) {
-          overflowEl.textContent = `+${overflowCount} overflow`;
+          overflowEl.textContent = tr('office.overflow', { count: overflowCount });
           overflowEl.style.display = 'inline-flex';
         } else {
           overflowEl.style.display = 'none';
@@ -1909,14 +1828,14 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         let subText = '';
         if (status === 'Blocked') {
           const perm = getPendingPermissions(agent.id)[0];
-          const toolName = perm?.tool_name || perm?.tool || agent.last_tool || 'Approval';
-          subText = `PERMISSION NEEDED: ${toolName}`;
+          const toolName = perm?.tool_name || perm?.tool || agent.last_tool || tr('office.approval');
+          subText = tr('office.permissionNeeded', { tool: toolName });
         } else if (status === 'Running') {
-          subText = agent.last_tool ? String(agent.last_tool).slice(0, 26) : 'Working…';
+          subText = agent.last_tool ? String(agent.last_tool).slice(0, 26) : tr('office.working');
         } else if (status === 'Completed') {
-          subText = '✓ Completed';
+          subText = tr('office.done');
         } else {
-          subText = 'Waiting';
+          subText = tr('status.waiting');
         }
         if (b.subEl.textContent !== subText) b.subEl.textContent = subText;
 
@@ -1969,7 +1888,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       };
 
       if (hoveredInfo.pickType === 'server') {
-        addLine('Provider Pool Rack', 'mo3d-tip-title');
+        addLine(tr('office.rackTitle'), 'mo3d-tip-title');
         for (const k of POOL_KEYS) {
           const info = state.pool?.[k];
           const st = info?.status || 'unconfigured';
@@ -1981,15 +1900,15 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
               : st === 'offline'
               ? '#f87171'
               : '#64748b';
-          addKV(info?.label || POOL_LABELS[k] || k, st, col);
+          addKV(info?.label || POOL_LABELS[k] || k, trOr(`pool.status.${st}`, st), col);
         }
       } else if (hoveredInfo.pickType === 'whiteboard') {
         const c = getCounts();
-        addLine('Mission Whiteboard', 'mo3d-tip-title');
-        addLine(state.projectDir || '(project not set)', 'mo3d-tip-sub');
-        addKV('Agents', String(c.total));
-        addKV('Running', String(c.running), '#34d399');
-        addKV('Blocked', String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
+        addLine(tr('office.whiteboard'), 'mo3d-tip-title');
+        addLine(state.projectDir || tr('office.notSet'), 'mo3d-tip-sub');
+        addKV(tr('office.agents'), String(c.total));
+        addKV(tr('status.running'), String(c.running), '#34d399');
+        addKV(tr('status.blocked'), String(c.blocked), c.blocked > 0 ? '#f87171' : '#94a3b8');
       } else if (hoveredInfo.pickType === 'desk') {
         const agent = getAgentAtSlot(hoveredInfo.slotIndex);
         if (!agent) {
@@ -2007,9 +1926,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
             : '#38bdf8';
         addLine(agent.name || agent.id, 'mo3d-tip-title');
         if (agent.role) addLine(agent.role, 'mo3d-tip-sub');
-        addKV('Model', `${agent.model || '—'} · ${agent.provider || '—'}`);
-        addKV('Status', st, stCol);
-        addKV('Tool', agent.last_tool || '—', '#fbbf24');
+        addKV(tr('common.model'), `${agent.model || '—'} · ${agent.provider || '—'}`);
+        addKV(tr('common.status'), trOr(`status.${st.toLowerCase()}`, st), stCol);
+        addKV(tr('common.tool'), agent.last_tool || '—', '#fbbf24');
       } else {
         tooltipEl.style.display = 'none';
         return;
@@ -2055,7 +1974,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       elapsed += dt;
       monitorTick += dt;
 
-      // Smooth camera preset transition
       if (camAnim) {
         camAnim.t = Math.min(1, camAnim.t + dt * 2.8);
         const e = 1 - Math.pow(1 - camAnim.t, 3);
@@ -2066,14 +1984,12 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
 
       controls.update();
 
-      // Animate clock hands
       if (clockHandsRef.min && clockHandsRef.sec) {
         const d = new Date();
         clockHandsRef.sec.rotation.z = -(d.getSeconds() / 60) * Math.PI * 2;
         clockHandsRef.min.rotation.z = -(d.getMinutes() / 60) * Math.PI * 2;
       }
 
-      // Animate ping-pong ball arc
       if (pingPongRef.ball) {
         const s = elapsed * 2.4;
         pingPongRef.ball.position.x = Math.sin(s) * 1.15;
@@ -2081,7 +1997,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         pingPongRef.ball.position.z = Math.cos(s * 0.7) * 0.35;
       }
 
-      // Animate coffee steam puffs
       for (const p of steamParticles) {
         const cyc = (elapsed * 0.65 + p.phase) % 1;
         p.mesh.position.y = 1.25 + cyc * 1.45;
@@ -2089,7 +2004,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         p.mat.opacity = Math.sin(cyc * Math.PI) * 0.24;
       }
 
-      // Animate 12 live Pool Server Rack LEDs
       for (const led of serverLeds) {
         const info = state.pool?.[led.key];
         const st = info?.status || 'unconfigured';
@@ -2130,7 +2044,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         }
       }
 
-      // Animate seated characters, rings, monitors & badges
       const redrawMonitors = monitorTick >= 0.14;
       if (redrawMonitors) monitorTick = 0;
 
@@ -2191,7 +2104,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         }
       }
 
-      // Update sparkle particles
       for (let i = sparkParticles.length - 1; i >= 0; i--) {
         const sp = sparkParticles[i];
         sp.life -= dt;
@@ -2275,7 +2187,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       const style = document.createElement('style');
       style.id = 'mission-office3d-styles';
       style.textContent = `
-        .mo3d-root{position:relative;width:100%;height:100%;overflow:hidden;background:#0a0f1d;font-family:Inter,system-ui,-apple-system,sans-serif;user-select:none;}
+        .mo3d-root{position:relative;width:100%;height:100%;overflow:hidden;background:#0a0f1d;font-family:var(--font-sans);user-select:none;}
         .mo3d-root canvas{display:block;width:100%;height:100%;outline:none;}
         .mo3d-bubbles{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2;}
         .mo3d-bubble{position:absolute;top:0;left:0;display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 7px;border-radius:7px;background:rgba(11,17,32,.86);border:1px solid rgba(56,189,248,.45);backdrop-filter:blur(6px);color:#e2e8f0;font-size:10px;line-height:1.15;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:border-color .15s ease;will-change:transform,opacity;}
@@ -2347,7 +2259,7 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
     function onPointerUp(ev) {
       const dx = ev.clientX - pointerDownPos.x;
       const dy = ev.clientY - pointerDownPos.y;
-      if (Math.hypot(dx, dy) > 6) return; // Drag/orbit, not click
+      if (Math.hypot(dx, dy) > 6) return;
 
       const hit = pickAt(ev.clientX, ev.clientY);
       if (hit && hit.pickType === 'desk') {
@@ -2374,7 +2286,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       rootEl.className = 'mo3d-root';
       container.appendChild(rootEl);
 
-      // Try WebGL initialization with graceful fallback
       try {
         renderer = new THREE.WebGLRenderer({
           antialias: true,
@@ -2385,9 +2296,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         const fb = document.createElement('div');
         fb.className = 'mo3d-fallback';
         const title = document.createElement('strong');
-        title.textContent = '3D Office (WebGL) Unavailable';
+        title.textContent = tr('office.webglTitle');
         const desc = document.createElement('span');
-        desc.textContent = 'Your browser or WebView2 session could not create a WebGL context. Switch to Office 2D or Normal Mode.';
+        desc.textContent = tr('office.webglText');
         fb.appendChild(title);
         fb.appendChild(desc);
         rootEl.appendChild(fb);
@@ -2425,7 +2336,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       });
       controls.update();
 
-      // Lighting: warm key directional, cool hemisphere fill, cyan & indigo accents
       const hemi = new THREE.HemisphereLight(0xa5b4fc, 0x1e293b, 0.92);
       scene.add(hemi);
 
@@ -2460,13 +2370,11 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       leadAccent.position.set(-1.5, 3.2, -5.0);
       scene.add(leadAccent);
 
-      // Build architectural scene
       buildRoom();
       buildServerRack();
       buildLoungeAndAmenities();
       DESK_SLOTS.forEach((slot, idx) => buildWorkstation(slot, idx));
 
-      // Floating HTML overlays
       bubbleLayer = document.createElement('div');
       bubbleLayer.className = 'mo3d-bubbles';
       rootEl.appendChild(bubbleLayer);
@@ -2488,9 +2396,9 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         });
         return b;
       };
-      controlsBar.appendChild(mkBtn('Reset View', resetCamera));
-      controlsBar.appendChild(mkBtn('Focus Selected', () => focusAgent(state.selectedAgentId)));
-      controlsBar.appendChild(mkBtn('Top View', setTopView));
+      controlsBar.appendChild(mkBtn(tr('office.resetView'), resetCamera));
+      controlsBar.appendChild(mkBtn(tr('office.focusSelected'), () => focusAgent(state.selectedAgentId)));
+      controlsBar.appendChild(mkBtn(tr('office.topView'), setTopView));
       rootEl.appendChild(controlsBar);
 
       overflowEl = document.createElement('div');
@@ -2501,7 +2409,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       tooltipEl.className = 'mo3d-tip';
       rootEl.appendChild(tooltipEl);
 
-      // Pointer listeners
       const dom = renderer.domElement;
       dom.addEventListener('pointerdown', onPointerDown);
       dom.addEventListener('pointermove', onPointerMove);
@@ -2584,7 +2491,6 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
         try {
           obj.dispose?.();
         } catch {
-          // ignore
         }
       }
       disposables.length = 0;
@@ -2613,6 +2519,21 @@ import { OrbitControls } from './vendor/three/OrbitControls.js';
       container = null;
       mounted = false;
     }
+
+    window.I18N?.onChange(() => {
+      lastLegendKey = '';
+      whiteboardRef.lastKey = '';
+      if (!mounted) return;
+      if (tooltipEl) tooltipEl.style.display = 'none';
+      if (controlsBar) {
+        const keys = ['office.resetView', 'office.focusSelected', 'office.topView'];
+        Array.from(controlsBar.querySelectorAll('button')).forEach((btn, i) => {
+          if (keys[i]) btn.textContent = tr(keys[i]);
+        });
+      }
+      updateWhiteboardTexture();
+      updateLegend();
+    });
 
     return {
       mount,

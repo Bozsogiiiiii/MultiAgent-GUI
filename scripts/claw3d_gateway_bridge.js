@@ -1,21 +1,10 @@
 "use strict";
 
-/**
- * Agentorium <-> Claw3D Gateway Bridge
- *
- * Speaks Claw3D's WebSocket gateway protocol v3 on ws://127.0.0.1:18789,
- * mirrors live Agentorium agents/chat/permissions over SSE, and routes
- * Claw3D chat.send messages to real OpenAI-compatible providers configured in
- * .env and configs/ccr-config.json (with fallback to Agentorium /api/prompt).
- *
- * Zero extra npm packages required: resolves `ws` from vendor/claw3d/node_modules/ws.
- */
-
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const https = require("node:https");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, timingSafeEqual } = require("node:crypto");
 const { WebSocketServer } = require(
   path.join(__dirname, "..", "vendor", "claw3d", "node_modules", "ws")
 );
@@ -55,6 +44,7 @@ loadDotEnv(ENV_PATH);
 
 const BRIDGE_PORT = parseInt(process.env.CLAW3D_BRIDGE_PORT || "18789", 10);
 const MISSION_CONTROL_URL = (process.env.MISSION_CONTROL_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
+const GATEWAY_TOKEN = (process.env.CLAW3D_GATEWAY_TOKEN || "").trim() || "mission-control-local";
 const MAIN_KEY = "main";
 const SSE_RECONNECT_MS = 2000;
 const LLM_TIMEOUT_MS = 20000;
@@ -116,10 +106,6 @@ const DEFAULT_LLM_CHAIN = [
     envKey: "MISTRAL_API_KEY",
   },
 ];
-
-// ---------------------------------------------------------------------------
-// CCR provider / model registry
-// ---------------------------------------------------------------------------
 
 function resolveApiKey(rawKey) {
   if (typeof rawKey !== "string") return "";
@@ -210,17 +196,13 @@ function buildLlmCandidates(overrideModelId) {
   return candidates;
 }
 
-// ---------------------------------------------------------------------------
-// Live state mirror
-// ---------------------------------------------------------------------------
-
 let mcProjectDir = REPO_ROOT;
 let mcConnected = false;
 let sseReq = null;
 let sseReconnectTimer = null;
 
-const mcAgents = new Map(); // exact mirror of Agentorium agents
-const localAgents = new Map(); // fallback agents if MC unreachable during create
+const mcAgents = new Map();
+const localAgents = new Map();
 const deletedAgentIds = new Set();
 const agentLastStatus = new Map();
 const agentLastTool = new Map();
@@ -230,9 +212,15 @@ const files = new Map();
 const sessionSettings = new Map();
 const conversationHistory = new Map();
 const seenMessageIds = new Set();
-const pendingEchoes = new Map(); // `${agentId}|${sender}|${text}` -> expiryMs
+const pendingEchoes = new Map();
 const activeRuns = new Map();
 const activeSendEventFns = new Set();
+
+function isValidToken(candidate) {
+  const given = Buffer.from(typeof candidate === "string" ? candidate.trim() : "", "utf8");
+  const expected = Buffer.from(GATEWAY_TOKEN, "utf8");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
 
 function randomId() {
   return randomUUID().replace(/-/g, "");
@@ -395,10 +383,6 @@ function hasActiveBridgeRunForAgent(agentId) {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// HTTP helpers
-// ---------------------------------------------------------------------------
-
 function httpJsonRequest(urlString, { method = "GET", headers = {}, body = null, timeoutMs = 10000, signal = null } = {}) {
   return new Promise((resolve, reject) => {
     let parsed;
@@ -477,13 +461,8 @@ async function syncMessageToMissionControl(agentId, sender, text) {
       timeoutMs: 4000,
     });
   } catch {
-    // Graceful fallback if endpoint is unavailable or Agentorium is offline.
   }
 }
-
-// ---------------------------------------------------------------------------
-// Live LLM execution
-// ---------------------------------------------------------------------------
 
 function buildSystemPrompt(agent) {
   const worktree = agent.worktree || "main";
@@ -582,10 +561,6 @@ async function fallbackMissionControlPrompt(agentId, message) {
   } catch {}
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Agentorium SSE sync
-// ---------------------------------------------------------------------------
 
 function seedHistoryFromAgent(agent) {
   if (!agent || !agent.id || !Array.isArray(agent.messages)) return;
@@ -900,7 +875,6 @@ async function fetchInitialMissionControlState() {
       applyStateSnapshot(res.json);
     }
   } catch {
-    // Will retry via SSE reconnect loop.
   }
 }
 
@@ -976,7 +950,6 @@ function connectMissionControlSse() {
           if (line === "") {
             flushFrame();
           } else if (line.startsWith(":")) {
-            // heartbeat comment
           } else if (line.startsWith("event:")) {
             eventName = line.slice(6).trim() || "message";
           } else if (line.startsWith("data:")) {
@@ -1008,10 +981,6 @@ function connectMissionControlSse() {
   sseReq = req;
   req.end();
 }
-
-// ---------------------------------------------------------------------------
-// Gateway RPC handler
-// ---------------------------------------------------------------------------
 
 async function handleMethod(method, params, id) {
   const p = params && typeof params === "object" ? params : {};
@@ -1055,7 +1024,6 @@ async function handleMethod(method, params, id) {
         }
       } catch {}
 
-      // Offline fallback: keep locally in bridge state.
       const slug =
         name
           .toLowerCase()
@@ -1413,10 +1381,6 @@ async function handleMethod(method, params, id) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Server startup
-// ---------------------------------------------------------------------------
-
 function startBridge() {
   const httpServer = http.createServer((req, res) => {
     const reqUrl = String(req.url || "/").split("?")[0];
@@ -1454,7 +1418,17 @@ function startBridge() {
     res.end("Agentorium Claw3D Gateway Bridge\n");
   });
 
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    verifyClient: ({ origin }) => {
+      if (!origin) return true;
+      try {
+        return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(origin).hostname);
+      } catch {
+        return false;
+      }
+    },
+  });
   wss.on("connection", (ws) => {
     let connected = false;
     let globalSeq = 0;
@@ -1471,7 +1445,6 @@ function startBridge() {
       send(frame);
     };
 
-    activeSendEventFns.add(sendEventFn);
     send({ type: "event", event: "connect.challenge", payload: { nonce: randomId() } });
 
     ws.on("message", async (raw) => {
@@ -1486,7 +1459,13 @@ function startBridge() {
       if (typeof id !== "string" || typeof method !== "string") return;
 
       if (method === "connect") {
+        if (!isValidToken(params?.auth?.token)) {
+          send(resErr(id, "unauthorized", "Invalid or missing gateway token. Use the CLAW3D_GATEWAY_TOKEN value."));
+          ws.close(1008, "unauthorized");
+          return;
+        }
         connected = true;
+        activeSendEventFns.add(sendEventFn);
         const effective = getEffectiveAgents();
         const defaultAgentId = getDefaultAgentId();
         send({

@@ -3,22 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Pixel Office — Agentorium</title>
+  <title data-i18n="office.title">Pixel Office — Agentorium</title>
   <style>
     :root {
-      --bg: #080c16;
-      --panel: rgba(13, 19, 34, 0.88);
-      --panel-solid: #0f1628;
-      --border: #26334f;
-      --border-hi: #3b4f78;
-      --text: #e6ecf8;
-      --muted: #8b9bb8;
-      --cyan: #38bdf8;
-      --emerald: #34d399;
-      --amber: #fbbf24;
-      --red: #f87171;
+      --bg: #0a0d13;
+      --panel: rgba(16, 20, 28, 0.9);
+      --panel-solid: #10141c;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(148, 163, 184, 0.28);
+      --text: #edf0f6;
+      --muted: #8a94a9;
+      --cyan: #7aa2ff;
+      --emerald: #34c88f;
+      --amber: #e9ac3f;
+      --red: #f4617a;
       --red-bg: rgba(127, 29, 29, 0.42);
-      --violet: #a78bfa;
+      --violet: #b4a7ee;
       --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, "Courier New", monospace;
     }
 
@@ -32,7 +32,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 42%, #131c33 0%, #0a0f1d 60%, #060911 100%);
+      background: radial-gradient(circle at 50% 42%, #161b25 0%, #0a0d13 70%);
       color: var(--text);
       font-family: var(--mono);
       font-size: 12px;
@@ -52,7 +52,6 @@
       cursor: pointer;
     }
 
-    /* Translucent Pixel HUD Bar */
     .hud-bar {
       position: fixed;
       top: 10px;
@@ -183,7 +182,7 @@
       letter-spacing: 0.03em;
       padding: 4px 10px;
       border: 2px solid var(--border-hi);
-      background: #17213a;
+      background: #1d2330;
       color: var(--text);
       cursor: pointer;
       transition: background 0.12s, border-color 0.12s, transform 0.08s;
@@ -195,7 +194,7 @@
     }
 
     .hud-btn:hover {
-      background: #1f2d4f;
+      background: #222938;
       border-color: var(--cyan);
     }
 
@@ -204,13 +203,13 @@
     }
 
     .hud-btn.primary {
-      background: #0c4a6e;
+      background: var(--cyan);
       border-color: var(--cyan);
-      color: #e0f2fe;
+      color: #0a1122;
     }
 
     .hud-btn.primary:hover {
-      background: #0369a1;
+      background: #96b6ff;
     }
 
     .hud-btn.danger {
@@ -238,7 +237,6 @@
       cursor: not-allowed;
     }
 
-    /* Floating Permission Alerts Container */
     .perm-stack {
       position: fixed;
       top: 58px;
@@ -332,7 +330,6 @@
       padding: 5px 8px;
     }
 
-    /* Floating Agent Inspector Card */
     .inspector {
       position: fixed;
       right: 12px;
@@ -420,9 +417,9 @@
       background: rgba(6, 78, 59, 0.35);
     }
     .badge.status-Waiting {
-      border-color: rgba(56, 189, 248, 0.55);
+      border-color: rgba(122, 162, 255, 0.55);
       color: var(--cyan);
-      background: rgba(12, 74, 110, 0.35);
+      background: rgba(122, 162, 255, 0.14);
     }
     .badge.status-Blocked {
       border-color: rgba(248, 113, 113, 0.75);
@@ -519,7 +516,6 @@
       color: var(--red);
     }
 
-    /* Hover Tooltip for Server Rack / Whiteboard / Desk */
     .hover-tip {
       position: fixed;
       z-index: 30;
@@ -563,7 +559,6 @@
       margin-right: 5px;
     }
 
-    /* Bottom-left tiny legend */
     .hud-hint {
       position: fixed;
       bottom: 10px;
@@ -577,7 +572,6 @@
       pointer-events: none;
     }
 
-    /* Subtle pixel scanline overlay */
     .scanlines {
       position: fixed;
       inset: 0;
@@ -591,7 +585,6 @@
       );
     }
 
-    /* Empty office toast CTA */
     .empty-banner {
       position: fixed;
       left: 50%;
@@ -621,15 +614,14 @@
   </style>
 </head>
 <body>
-  <canvas id="officeCanvas" aria-label="Isometric Pixel Office view"></canvas>
+  <canvas id="officeCanvas" aria-label="Isometric pixel office view" data-i18n-aria-label="office.canvasLabel"></canvas>
   <div class="scanlines" aria-hidden="true"></div>
 
-  <!-- Top Translucent Pixel HUD -->
   <header class="hud-bar">
     <div class="hud-left">
       <div class="brand">
         <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span>Pixel Office</span>
+        <span data-i18n="office.brand">Pixel Office</span>
       </div>
       <span id="connPill" class="conn-pill">
         <span class="conn-dot"></span>
@@ -638,30 +630,28 @@
     </div>
 
     <div class="hud-stats" id="hudStats">
-      <span class="stat-chip running" title="Running agents"><span class="sq"></span><span id="statRunning">0</span> RUN</span>
-      <span class="stat-chip waiting" title="Waiting agents"><span class="sq"></span><span id="statWaiting">0</span> WAIT</span>
-      <span class="stat-chip blocked" id="chipBlocked" title="Blocked on PermissionRequest"><span class="sq"></span><span id="statBlocked">0</span> BLK</span>
-      <span class="stat-chip completed" title="Completed agents"><span class="sq"></span><span id="statCompleted">0</span> DONE</span>
+      <span class="stat-chip running" title="Running agents" data-i18n-title="office.runningTitle"><span class="sq"></span><span id="statRunning">0</span> <span data-i18n="office.chipRun">RUN</span></span>
+      <span class="stat-chip waiting" title="Waiting agents" data-i18n-title="office.waitingTitle"><span class="sq"></span><span id="statWaiting">0</span> <span data-i18n="office.chipWait">WAIT</span></span>
+      <span class="stat-chip blocked" id="chipBlocked" title="Blocked on a permission request" data-i18n-title="counter.blockedTitle"><span class="sq"></span><span id="statBlocked">0</span> <span data-i18n="office.chipBlocked">BLK</span></span>
+      <span class="stat-chip completed" title="Completed agents" data-i18n-title="office.completedTitle"><span class="sq"></span><span id="statCompleted">0</span> <span data-i18n="office.chipDone">DONE</span></span>
       <span class="stat-chip" id="statOverflow" style="display:none;color:#fde68a;border-color:#ca8a04;">+0</span>
     </div>
 
     <div class="hud-right">
-      <button id="demoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+      <button id="demoBtn" class="hud-btn primary" type="button">Start demo swarm</button>
       <a id="hqLink" class="hud-btn" href="/" style="display:none;">Agentorium</a>
     </div>
   </header>
 
-  <!-- Floating Permission Request Cards -->
   <section id="permStack" class="perm-stack" aria-live="polite"></section>
 
-  <!-- Floating Agent Inspector Card -->
-  <aside id="inspector" class="inspector" aria-label="Selected agent inspector">
+  <aside id="inspector" class="inspector" aria-label="Selected agent inspector" data-i18n-aria-label="office.inspector">
     <div class="insp-head">
       <div>
         <div id="inspName" class="insp-name">—</div>
         <div id="inspRole" class="insp-role">—</div>
       </div>
-      <button id="inspClose" class="insp-close" type="button" title="Close (Esc)">x</button>
+      <button id="inspClose" class="insp-close" type="button" title="Close (Esc)" data-i18n-title="office.closeTitle" aria-label="Close (Esc)" data-i18n-aria-label="office.closeTitle">x</button>
     </div>
 
     <div class="insp-badges">
@@ -670,11 +660,11 @@
     </div>
 
     <div class="insp-grid">
-      <span class="insp-k">Model</span>
+      <span class="insp-k" data-i18n="common.model">Model</span>
       <span id="inspModel" class="insp-v">—</span>
-      <span class="insp-k">Worktree</span>
+      <span class="insp-k" data-i18n="common.worktree">Worktree</span>
       <span id="inspWorktree" class="insp-v">—</span>
-      <span class="insp-k">Last Tool</span>
+      <span class="insp-k" data-i18n="common.lastTool">Last tool</span>
       <span id="inspTool" class="insp-v">—</span>
     </div>
 
@@ -683,24 +673,27 @@
     <div id="inspMsgs" class="insp-msgs"></div>
 
     <form id="inspForm" class="insp-form" autocomplete="off">
-      <input id="inspInput" class="insp-input" type="text" placeholder="Send prompt to agent..." maxlength="2000">
-      <button id="inspSend" class="hud-btn primary" type="submit">Send</button>
+      <input id="inspInput" class="insp-input" type="text" placeholder="Send a prompt to the agent…" data-i18n-placeholder="office.promptPlaceholder" aria-label="Send a prompt to the agent…" data-i18n-aria-label="office.promptPlaceholder" maxlength="2000">
+      <button id="inspSend" class="hud-btn primary" type="submit" data-i18n="common.send">Send</button>
     </form>
     <div id="inspFeedback" class="insp-feedback"></div>
   </aside>
 
-  <!-- Hover Tooltip -->
   <div id="hoverTip" class="hover-tip" role="tooltip"></div>
 
-  <!-- Empty Office CTA -->
   <div id="emptyBanner" class="empty-banner">
-    <span>Office desks are quiet.</span>
-    <button id="emptyDemoBtn" class="hud-btn primary" type="button">Demo Raj Indítása</button>
+    <span data-i18n="office.emptyTitle">The office is quiet.</span>
+    <button id="emptyDemoBtn" class="hud-btn primary" type="button" data-i18n="demo.start">Start demo swarm</button>
   </div>
 
-  <!-- Bottom Hint -->
-  <div class="hud-hint">Click a desk to inspect &amp; prompt &bull; Hover server rack for Pool LEDs</div>
+  <div class="hud-hint" data-i18n="office.hint">Click a desk to inspect and prompt • Hover the server rack for pool LEDs</div>
 
+  <script src="/static/locales/en.js"></script>
+  <script src="/static/locales/hu.js"></script>
+  <script src="/static/locales/de.js"></script>
+  <script src="/static/locales/es.js"></script>
+  <script src="/static/locales/fr.js"></script>
+  <script src="/static/i18n.js"></script>
   <script src="/static/office.js"></script>
 </body>
 </html>
