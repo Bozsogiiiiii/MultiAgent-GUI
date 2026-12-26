@@ -24,7 +24,7 @@ Ez a fájl dokumentálja, mi készült el, hol tart a projekt jelenleg, milyen s
 | UTF-8 hook & chat deduplikáció | ✅ Kész | `stdin.buffer`/`stdout.buffer`, `_is_recent_duplicate_message()`. |
 | Fallback lánc & timeout javítás | ✅ Kész | `taskkill /T`, `break` `result` után, per-attempt timeout (`90s`/`180s`). |
 | MCP Agent-to-Agent koordináció (`mission_mcp.py`) | ✅ Kész | 7 tool, élő roster a system promptban, `MISSION_CONTROL_AGENT_ID`. |
-| Git verziókezelés | ⚠️ Remote hiányzik | Helyi commit kész a `main` ágon; privát GitHub `origin` remote és `push` várható. |
+| Git verziókezelés | ✅ Kész | Helyi commitok + privát GitHub `origin` remote (`MultiAgent-GUI`). |
 | `orchestrator` és globális fallback routing | ⚠️ Hangolásra vár | `openrouter/z-ai/glm-5.3:free` (429) és `groq/openai/gpt-oss-120b` (413). |
 | Új funkciók egységtesztjei | ⚠️ Hiányzik | A meglévő 14 teszt zöld, de az új végpontokra/MCP-re nincs külön teszt. |
 | `server.py` modularizálása | ❌ Hátra van | 6327 soros egyfájlos szerver. |
@@ -111,12 +111,11 @@ Ez a fájl dokumentálja, mi készült el, hol tart a projekt jelenleg, milyen s
 
 ## Ismert problémák / nyitott kérdések
 
-1. **GitHub remote hiányzik:** A módosítások helyileg commitolva vannak a `main` ágon, de még nincs beállítva privát GitHub `origin` remote (`git push -u origin main`).
-2. **Globális és agent fallback finomhangolása:**
+1. **Globális és agent fallback finomhangolása:**
    - A `routing_config.json` jelenleg `openrouter,z-ai/glm-5.3:free` primary-t és `groq,openai/gpt-oss-120b` FB1-et használ (gyakori `429` és `413`).
    - A `dev-lead`, `dev-backend`, `dev-frontend` fallback listájában szerepel a `nvidia,moonshotai/kimi-k3.1-pro`, amely időnként beragad (hang).
-3. **Régi mojibake buborékok a `data/mission_state.json`-ban:** A UTF-8 javítás előtti eltorzult üzenetek még benne vannak az előzményben.
-4. **6 Codex fiók csatlakoztatása:** Még nem történt meg a `Beállítások → Accounts` (`device` mód) felületen.
-5. **Hiányzó automatikus tesztek az új funkciókra:** A Beállítások API-k, árazás, `claude-app-mode`, `_stream_claude_once` API error kezelés, MCP eszközök és deduplikálás még nem szerepelnek a `tests/test_mission_control.py`-ban.
-6. **Agent futás megszakítása GUI-ból:** Jelenleg nincs „Stop” gomb egy aktívan futó agent prompt leállításához.
-7. **Polling a `/api/agents/<id>/wait` végpontban:** `0.25s`-os `sleep` ciklus helyett `threading.Condition` szebb és gyorsabb lenne.
+2. **Régi mojibake buborékok a `data/mission_state.json`-ban:** A UTF-8 javítás előtti eltorzult üzenetek még benne vannak az előzményben.
+3. **6 Codex fiók csatlakoztatása:** Még nem történt meg a `Beállítások → Accounts` (`device` mód) felületen.
+4. **Hiányzó automatikus tesztek az új funkciókra:** A Beállítások API-k, árazás, `claude-app-mode`, `_stream_claude_once` API error kezelés, MCP eszközök és deduplikálás még nem szerepelnek a `tests/test_mission_control.py`-ban.
+5. **Agent futás megszakítása GUI-ból:** Jelenleg nincs „Stop” gomb egy aktívan futó agent prompt leállításához.
+6. **Polling a `/api/agents/<id>/wait` végpontban:** `0.25s`-os `sleep` ciklus helyett `threading.Condition` szebb és gyorsabb lenne.
