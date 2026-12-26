@@ -33,9 +33,10 @@
 
   const t = (key, params) => window.I18N.t(key, params);
 
-  const VISUAL_MODES = ['normal', 'office3d', 'office2d'];
+  const VISUAL_MODES = ['loom', 'normal', 'office3d', 'office2d'];
   const VISUAL_MODE_STORAGE_KEY = 'mc:visual_mode';
   const VISUAL_MODE_HINTS = {
+    loom: 'hint.loom',
     normal: 'hint.normal',
     office3d: 'hint.office3d',
     office2d: 'hint.office2d',
@@ -100,7 +101,7 @@
       if (isValidVisualMode(saved)) return saved;
     } catch {
     }
-    return 'normal';
+    return 'loom';
   }
 
   function writeStoredVisualMode(mode) {
@@ -905,8 +906,74 @@
     }
   }
 
+  const loomView = document.getElementById('loom-view');
+  const roster = document.getElementById('loom-roster');
+  const filterActivity = document.getElementById('loom-focus');
+  const reduced = document.getElementById('loom-reduced');
+  const low = document.getElementById('loom-low');
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+  let loom, loadingLoom, loomFailed = false;
+  let rosterKey;
+
+  function applyLoomOptions() {
+    loom?.setOptions({ reduced: reduced.checked, low: low.checked });
+  }
+  reduced.checked = motionPreference.matches;
+  motionPreference.addEventListener('change', () => {
+    reduced.checked = motionPreference.matches;
+    applyLoomOptions();
+  });
+  reduced.addEventListener('change', applyLoomOptions);
+  low.addEventListener('change', applyLoomOptions);
+  filterActivity.addEventListener('change', renderActivities);
+  roster.addEventListener('change', () => {
+    const id = roster.value;
+    selectAgent(id);
+    loom?.focus(id);
+  });
+  document.getElementById('loom-reset').addEventListener('click', () => loom?.resetCamera());
+
+  function loomFallback() {
+    loomFailed = true;
+    loom = null;
+    if (state.visualMode !== 'loom') return;
+    setVisualMode('normal', { persist: false, syncLocalStorage: false });
+    showToast(t('loom.failed'), 'warning');
+  }
+
+  async function loadLoom() {
+    if (loom || loadingLoom || loomFailed) return;
+    loadingLoom = true;
+    try {
+      const { mount } = await import('./loom.js');
+      if (state.visualMode !== 'loom' || state.activeTab !== 'mission') return;
+      loom = mount(document.getElementById('loom-stage'), { selectAgent, t, onError: loomFallback });
+      applyLoomOptions();
+      loom.setVisible(true);
+      syncVisualRenderers();
+    } catch {
+      loomFallback();
+    } finally {
+      loadingLoom = false;
+    }
+  }
+
+  function syncLoom(snapshot) {
+    const names = snapshot.agents.map(a => [a.id, a.name || a.id]);
+    const key = JSON.stringify(names);
+    if (key !== rosterKey) {
+      rosterKey = key;
+      roster.replaceChildren(...names.map(([id, name]) => new Option(name, id)));
+      roster.disabled = !names.length;
+      document.getElementById('loom-empty').hidden = !!names.length;
+    }
+    roster.value = snapshot.selectedAgentId || '';
+    loom?.updateState({ ...snapshot, permissions: getPendingPermissions(), activities: state.activities });
+  }
+
   function syncVisualRenderers() {
     const snapshot = getOfficeSnapshot();
+    if (state.visualMode === 'loom') syncLoom(snapshot);
     if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.updateState === 'function') {
       try {
         window.MissionOffice2D.updateState(snapshot);
@@ -918,6 +985,9 @@
 
   function updateRendererVisibility() {
     const inMission = state.activeTab === 'mission';
+    const showLoom = inMission && state.visualMode === 'loom';
+    if (showLoom) loadLoom();
+    loom?.setVisible(showLoom);
     const show2d = inMission && state.visualMode === 'office2d';
 
     if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.setVisible === 'function') {
@@ -961,7 +1031,14 @@
     const persist = options.persist !== false;
     const syncStorage = options.syncLocalStorage !== false;
 
+    if (next === 'loom' && loomFailed) {
+      if (persist) showToast(t('loom.failed'), 'warning');
+      else if (state.visualMode !== 'normal') setVisualMode('normal', { persist: false, syncLocalStorage: false });
+      return;
+    }
     state.visualMode = next;
+    loomView.classList.toggle('hidden', next !== 'loom');
+    renderActivities();
     if (syncStorage) writeStoredVisualMode(next);
 
     for (const btn of els.modeBtns) {
@@ -1282,96 +1359,134 @@
     if (!count) toggle.remove();
   }
 
+  let permissionGate = null;
+
+  function permissionText(value, formattedJson = false) {
+    // Tabs and Windows line endings are ordinary whitespace; a lone carriage return is still revealed.
+    return String(value).replace(/\r\n/g, '\n').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (ch) => {
+      if (ch === '\t') return ch;
+      // JSON.stringify escapes embedded line breaks, leaving only formatting newlines.
+      if (ch === '\n') return formattedJson ? ch : '[U+000A]\n';
+      return `[U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`;
+    });
+  }
+
   function renderPermissions() {
     const pending = getPendingPermissions();
-    if (pending.length === 0) {
-      els.permissionStrip.classList.add('hidden');
+    const req = pending[0];
+    els.permCountBadge.textContent = String(pending.length);
+    const key = JSON.stringify([window.I18N.locale, req]);
+    // Keep focus, scroll position and the original deadline across unrelated SSE updates.
+    if (permissionGate?.key === key) {
+      permissionGate.update();
+      return;
+    }
+    if (permissionGate) {
+      clearTimeout(permissionGate.timer);
+      permissionGate.observer.disconnect();
+      permissionGate = null;
+    }
+    els.permissionStrip.classList.toggle('hidden', !req);
+    if (!req) {
       els.permissionCards.replaceChildren();
       scheduleConnectors();
       return;
     }
 
-    els.permissionStrip.classList.remove('hidden');
-    els.permCountBadge.textContent = String(pending.length);
+    const gate = { key, ready: false };
+    permissionGate = gate;
+    const card = createPermissionCard(req, gate);
+    els.permissionCards.replaceChildren(card);
+    gate.update();
+    scheduleConnectors();
+  }
 
-    const frag = document.createDocumentFragment();
-    for (const req of pending) {
-      const card = document.createElement('div');
-      card.className = 'perm-card';
-      card.dataset.requestId = req.request_id;
+  function createPermissionCard(req, gate) {
+    const card = document.createElement('div');
+    card.className = 'perm-card';
+    card.dataset.requestId = req.request_id;
 
-      const info = document.createElement('div');
-      info.className = 'perm-card-info';
+    const info = document.createElement('div');
+    info.className = 'perm-card-info';
+    const top = document.createElement('div');
+    top.className = 'perm-card-top';
 
-      const top = document.createElement('div');
-      top.className = 'perm-card-top';
-
-      const agentEl = document.createElement('span');
-      agentEl.className = 'perm-agent-name';
-      agentEl.textContent = req.agent_name || req.agent_id || t('common.agent');
-      top.appendChild(agentEl);
-
-      const toolEl = document.createElement('span');
-      toolEl.className = 'perm-tool-badge';
-      toolEl.textContent = req.tool_name || t('common.tool');
-      top.appendChild(toolEl);
-
-      if (req.created_at) {
-        const timeEl = document.createElement('span');
-        timeEl.className = 'activity-time';
-        timeEl.textContent = formatTime(req.created_at);
-        top.appendChild(timeEl);
-      }
-
-      info.appendChild(top);
-
-      if (req.summary) {
-        const summary = document.createElement('div');
-        summary.className = 'perm-summary';
-        summary.textContent = req.summary;
-        info.appendChild(summary);
-      }
-
-      const pre = document.createElement('pre');
-      pre.className = 'perm-input-pre';
-      pre.textContent = formatToolInput(req.tool_input);
-      info.appendChild(pre);
-
-      const actions = document.createElement('div');
-      actions.className = 'perm-card-actions';
-
-      const isResolving = state.resolvingPerms.has(req.request_id);
-
-      const approveBtn = document.createElement('button');
-      approveBtn.type = 'button';
-      approveBtn.className = 'btn btn-approve';
-      approveBtn.disabled = isResolving;
-      approveBtn.appendChild(svgIcon('<path d="M20 6 9 17l-5-5" />', 13));
-      const approveLabel = document.createElement('span');
-      approveLabel.textContent = isResolving ? t('common.sending') : t('common.approve');
-      approveBtn.appendChild(approveLabel);
-      approveBtn.addEventListener('click', () => resolvePermission(req.request_id, 'allow'));
-
-      const denyBtn = document.createElement('button');
-      denyBtn.type = 'button';
-      denyBtn.className = 'btn btn-deny';
-      denyBtn.disabled = isResolving;
-      denyBtn.appendChild(svgIcon('<path d="M18 6 6 18M6 6l12 12" />', 13));
-      const denyLabel = document.createElement('span');
-      denyLabel.textContent = t('common.deny');
-      denyBtn.appendChild(denyLabel);
-      denyBtn.addEventListener('click', () => resolvePermission(req.request_id, 'deny'));
-
-      actions.appendChild(approveBtn);
-      actions.appendChild(denyBtn);
-
-      card.appendChild(info);
-      card.appendChild(actions);
-      frag.appendChild(card);
+    const agentEl = document.createElement('span');
+    agentEl.className = 'perm-agent-name';
+    agentEl.textContent = permissionText(req.agent_name || req.agent_id || t('common.agent'));
+    const toolEl = document.createElement('span');
+    toolEl.className = 'perm-tool-badge';
+    toolEl.textContent = permissionText(req.tool_name || t('common.tool'));
+    top.append(agentEl, toolEl);
+    if (req.created_at) {
+      const timeEl = document.createElement('span');
+      timeEl.className = 'activity-time';
+      timeEl.textContent = formatTime(req.created_at);
+      top.appendChild(timeEl);
+    }
+    info.appendChild(top);
+    if (req.summary) {
+      const summary = document.createElement('div');
+      summary.className = 'perm-summary';
+      summary.textContent = permissionText(req.summary);
+      info.appendChild(summary);
     }
 
-    els.permissionCards.replaceChildren(frag);
-    scheduleConnectors();
+    const pre = document.createElement('pre');
+    pre.className = 'perm-input-pre';
+    pre.tabIndex = 0;
+    pre.textContent = permissionText(formatToolInput(req.tool_input), typeof req.tool_input === 'object');
+    const hint = document.createElement('div');
+    hint.className = 'perm-scroll-hint';
+    hint.textContent = t('perm.scrollEnd');
+    info.append(pre, hint);
+
+    const actions = document.createElement('div');
+    actions.className = 'perm-card-actions';
+    const approveBtn = document.createElement('button');
+    approveBtn.type = 'button';
+    approveBtn.className = 'btn btn-approve';
+    const approveLabel = document.createElement('span');
+    approveBtn.append(svgIcon('<path d="M20 6 9 17l-5-5" />', 13), approveLabel);
+    approveBtn.addEventListener('click', () => resolvePermission(req.request_id, 'allow', gate));
+
+    const denyBtn = document.createElement('button');
+    denyBtn.type = 'button';
+    denyBtn.className = 'btn btn-deny';
+    const denyLabel = document.createElement('span');
+    denyLabel.textContent = t('common.deny');
+    denyBtn.append(svgIcon('<path d="M18 6 6 18M6 6l12 12" />', 13), denyLabel);
+    denyBtn.addEventListener('click', () => resolvePermission(req.request_id, 'deny', gate));
+    actions.append(approveBtn, denyBtn);
+    card.append(info, actions);
+
+    gate.update = () => {
+      const visible = !document.hidden && state.activeTab === 'mission' && card.getClientRects().length > 0;
+      if (gate.visible !== visible) {
+        gate.visible = visible;
+        gate.ready = false;
+        clearTimeout(gate.timer);
+        if (visible) gate.timer = setTimeout(() => {
+          gate.ready = true;
+          gate.update();
+        }, 600);
+      }
+      const busy = state.resolvingPerms.has(req.request_id);
+      const atEnd = pre.clientHeight > 0 && pre.scrollHeight - pre.clientHeight - pre.scrollTop <= 1;
+      hint.hidden = atEnd;
+      denyBtn.disabled = !gate.ready || busy;
+      approveBtn.disabled = denyBtn.disabled || !atEnd;
+      const label = t(busy ? 'common.sending' : 'common.approve');
+      if (approveLabel.textContent !== label) approveLabel.textContent = label;
+    };
+    gate.canSubmit = (decision) => {
+      gate.update();
+      return card.isConnected && !(decision === 'allow' ? approveBtn : denyBtn).disabled;
+    };
+    pre.addEventListener('scroll', gate.update);
+    gate.observer = new ResizeObserver(gate.update);
+    gate.observer.observe(pre);
+    return card;
   }
 
   function buildTreeLevels(agents) {
@@ -1901,8 +2016,10 @@
   }
 
   function renderActivities() {
-    els.activityCount.textContent = String(state.activities.length);
-    if (state.activities.length === 0) {
+    const activities = state.visualMode === 'loom' && filterActivity.checked && state.selectedAgentId
+      ? state.activities.filter(act => act.agent_id === state.selectedAgentId) : state.activities;
+    els.activityCount.textContent = String(activities.length);
+    if (activities.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'list-empty';
       empty.textContent = t('activity.empty');
@@ -1911,7 +2028,7 @@
     }
 
     const frag = document.createDocumentFragment();
-    for (const act of state.activities) {
+    for (const act of activities) {
       const item = document.createElement('div');
       item.className = 'activity-item';
       item.dataset.type = String(act.type || 'hook').toLowerCase();
@@ -2111,6 +2228,7 @@
     }
     if (changed) {
       scheduleConnectors();
+      if (filterActivity.checked) renderActivities();
       renderChatHeader();
       renderChatMessages(true);
       syncVisualRenderers();
@@ -2122,22 +2240,31 @@
     }
   }
 
-  async function resolvePermission(requestId, decision) {
-    if (state.resolvingPerms.has(requestId)) return;
+  async function resolvePermission(requestId, decision, gate) {
+    const current = getPendingPermissions()[0];
+    if (!gate || gate !== permissionGate || current?.request_id !== requestId ||
+        gate.key !== JSON.stringify([window.I18N.locale, current]) || !gate.canSubmit(decision)) return;
     state.resolvingPerms.add(requestId);
     renderPermissions();
     try {
-      await apiFetch(`/api/permission/${encodeURIComponent(requestId)}/resolve`, {
+      const result = await apiFetch(`/api/permission/${encodeURIComponent(requestId)}/resolve`, {
         method: 'POST',
         body: JSON.stringify({
           decision,
           reason: decision === 'allow' ? 'Approved via Agentorium UI' : 'Denied via Agentorium UI',
         }),
       });
+      // A timeout or another client may have won the race even on HTTP 200.
       const existing = state.permissions.get(requestId);
-      if (existing) {
-        existing.status = decision;
-        state.permissions.set(requestId, existing);
+      const resolved = result?.permission;
+      if (!existing || resolved?.request_id !== requestId || !resolved.status || resolved.status === 'pending') {
+        showToast(t('perm.stale'), 'warning');
+        return;
+      }
+      if (existing.status === 'pending') existing.status = resolved.status;
+      if (existing.status !== decision || resolved.status !== decision) {
+        showToast(t('perm.stale'), 'warning');
+        return;
       }
       showToast(
         decision === 'allow' ? t('perm.approved') : t('perm.denied'),
@@ -2394,6 +2521,8 @@
     }
   }
 
+  document.addEventListener('visibilitychange', () => permissionGate?.update());
+
   function switchTab(tabName) {
     if (!els.tabViews[tabName]) return;
     state.activeTab = tabName;
@@ -2414,6 +2543,7 @@
       els.iframeDesigner.setAttribute('src', els.iframeDesigner.dataset.src || '/designer');
     }
 
+    permissionGate?.update();
     updateRendererVisibility();
 
     if (tabName === 'mission' && state.visualMode === 'normal') {
@@ -2464,6 +2594,7 @@
       case 'activity': {
         const act = data.activity || data;
         pushActivity(act, true);
+        if (loom && state.visualMode === 'loom') syncLoom(getOfficeSnapshot());
         renderActivities();
         break;
       }
@@ -3999,6 +4130,7 @@
     window.addEventListener('keydown', (e) => {
       if (handleDialogKey(e)) return;
       if (e.key === 'Escape') {
+        if (state.visualMode === 'loom' && state.activeTab === 'mission') loom?.resetCamera();
         toggleTeamPresetMenu(false);
         return;
       }
@@ -4009,6 +4141,7 @@
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         if (e.key === '1') { e.preventDefault(); switchTab('mission'); setVisualMode('normal', { persist: true }); }
         if (e.key === '2') { e.preventDefault(); switchTab('mission'); setVisualMode('office3d', { persist: true }); }
+        if (e.key === '4') { e.preventDefault(); switchTab('mission'); setVisualMode('loom'); }
         if (e.key === '3') { e.preventDefault(); switchTab('mission'); setVisualMode('office2d', { persist: true }); }
         return;
       }

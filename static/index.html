@@ -167,6 +167,7 @@
 
           <div class="stage-mode-bar" id="stage-mode-bar">
             <div class="visual-mode-switcher" role="group" aria-label="Dashboard view mode" data-i18n-aria-label="mode.group">
+              <button type="button" class="visual-mode-btn" data-visual-mode="loom" aria-pressed="false" data-i18n-title="loom.title"><span data-i18n="mode.loom">Loom</span></button>
               <button type="button" class="visual-mode-btn active" id="btn-mode-normal" data-visual-mode="normal" aria-pressed="true" title="Hierarchy tree (Alt+1)" data-i18n-title="mode.normalTitle">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="5" r="2.5" />
@@ -213,6 +214,17 @@
           </div>
 
           <div class="stage-viewports" id="stage-viewports">
+            <div id="loom-view" class="hidden">
+              <div id="loom-tools">
+                <select id="loom-roster" data-i18n-aria-label="loom.agent"></select>
+                <label><input type="checkbox" id="loom-focus"> <span data-i18n="loom.focus">Filter activity</span></label>
+                <label><input type="checkbox" id="loom-reduced"> <span data-i18n="loom.motion">Reduce motion</span></label>
+                <label><input type="checkbox" id="loom-low"> <span data-i18n="loom.low">Low detail</span></label>
+                <button type="button" class="btn btn-secondary btn-sm" id="loom-reset" data-i18n="loom.reset">Reset camera</button>
+              </div>
+              <div id="loom-stage"></div>
+              <div id="loom-empty" data-i18n="tree.emptyText"></div>
+            </div>
             <div class="tree-viewport" id="tree-viewport">
               <div class="tree-canvas" id="tree-canvas">
                 <svg class="tree-connectors" id="tree-connectors" aria-hidden="true"></svg>
@@ -288,7 +300,7 @@
                 <input
                   id="quick-prompt-input" data-i18n-placeholder="quick.placeholder"
                   type="text"
-                  placeholder="Select an agent in the office to send a prompt…"
+                  placeholder="Select an agent to send a prompt…"
                   disabled
                 />
                 <button type="submit" class="btn btn-primary btn-sm" id="quick-prompt-send" disabled>
