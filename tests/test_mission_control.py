@@ -34,6 +34,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SERVER_PY = REPO_ROOT / "server.py"
 HOOK_PY = REPO_ROOT / "hooks" / "mission_hook.py"
+# The Agent Designer is an optional local clone; without its build the server shows a placeholder page.
+DESIGNER_BUILT = (REPO_ROOT / "vendor" / "agent-architecture" / "dist" / "index.html").is_file()
+DESIGNER_MARKER = "Agent Architecture" if DESIGNER_BUILT else "Agent Designer"
 
 EXPECTED_POOL_KEYS = {
     "cliproxy",
@@ -183,7 +186,6 @@ class TestStaticAndConfigs(unittest.TestCase):
             "static/index.html",
             "static/styles.css",
             "static/app.js",
-            "vendor/agent-architecture/index.html",
             "start.ps1",
             # Phase 3
             "static/office.html",
@@ -392,8 +394,8 @@ class TestMissionControlIntegration(unittest.TestCase):
             ("/static/vendor/three/OrbitControls.js", "javascript", "./three.module.js"),
             ("/office", "text/html", "<canvas"),
             ("/static/office.js", "javascript", "EventSource"),
-            ("/designer", "text/html", "Agent Architecture"),
-            ("/designer/", "text/html", "Agent Architecture"),
+            ("/designer", "text/html", DESIGNER_MARKER),
+            ("/designer/", "text/html", DESIGNER_MARKER),
         ]
         for path, mime_part, marker in routes:
             status, headers, body = _http_request(f"{self.base_url}{path}")
