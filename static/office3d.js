@@ -2187,7 +2187,7 @@ const trOr = (key, fallback) => (window.I18N && window.I18N.has(key) ? tr(key) :
       const style = document.createElement('style');
       style.id = 'mission-office3d-styles';
       style.textContent = `
-        .mo3d-root{position:relative;width:100%;height:100%;overflow:hidden;background:#0a0f1d;font-family:Inter,system-ui,-apple-system,sans-serif;user-select:none;}
+        .mo3d-root{position:relative;width:100%;height:100%;overflow:hidden;background:#0a0f1d;font-family:var(--font-sans);user-select:none;}
         .mo3d-root canvas{display:block;width:100%;height:100%;outline:none;}
         .mo3d-bubbles{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2;}
         .mo3d-bubble{position:absolute;top:0;left:0;display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 7px;border-radius:7px;background:rgba(11,17,32,.86);border:1px solid rgba(56,189,248,.45);backdrop-filter:blur(6px);color:#e2e8f0;font-size:10px;line-height:1.15;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:border-color .15s ease;will-change:transform,opacity;}
