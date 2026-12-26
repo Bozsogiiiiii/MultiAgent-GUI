@@ -75,7 +75,6 @@ def main() -> int:
     parser.add_argument("--event", default="", help="Optional hook_event_name override")
     parser.add_argument(
         "--timeout",
-        type=int,
         default=DEFAULT_WAIT_TIMEOUT_SECONDS,
         help="Wait timeout (seconds) for PermissionRequest decisions",
     )
@@ -104,7 +103,11 @@ def main() -> int:
     if event_name == "PermissionRequest":
         request_id = resp.get("request_id")
         if isinstance(request_id, str) and request_id:
-            wait_timeout = max(1, min(int(args.timeout or DEFAULT_WAIT_TIMEOUT_SECONDS), 600))
+            try:
+                wait_timeout = int(args.timeout or DEFAULT_WAIT_TIMEOUT_SECONDS)
+            except ValueError:
+                wait_timeout = DEFAULT_WAIT_TIMEOUT_SECONDS
+            wait_timeout = max(1, min(wait_timeout, 600))
             encoded_id = urllib.parse.quote(request_id, safe="")
             wait_url = f"{base_url}/api/permission/wait/{encoded_id}?timeout={wait_timeout}"
             wait_resp = _http_get_json(wait_url, timeout=wait_timeout + 5.0)
@@ -140,7 +143,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     try:
-        raise SystemExit(main())
-    except Exception:
-        # Fail-open safety: hook must never crash Claude Code
-        raise SystemExit(0)
+        main()
+    except BaseException:
+        pass
+    raise SystemExit(0)

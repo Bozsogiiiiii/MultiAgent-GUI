@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const https = require("node:https");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, timingSafeEqual } = require("node:crypto");
 const { WebSocketServer } = require(
   path.join(__dirname, "..", "vendor", "claw3d", "node_modules", "ws")
 );
@@ -44,6 +44,7 @@ loadDotEnv(ENV_PATH);
 
 const BRIDGE_PORT = parseInt(process.env.CLAW3D_BRIDGE_PORT || "18789", 10);
 const MISSION_CONTROL_URL = (process.env.MISSION_CONTROL_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
+const GATEWAY_TOKEN = (process.env.CLAW3D_GATEWAY_TOKEN || "").trim() || "mission-control-local";
 const MAIN_KEY = "main";
 const SSE_RECONNECT_MS = 2000;
 const LLM_TIMEOUT_MS = 20000;
@@ -214,6 +215,12 @@ const seenMessageIds = new Set();
 const pendingEchoes = new Map();
 const activeRuns = new Map();
 const activeSendEventFns = new Set();
+
+function isValidToken(candidate) {
+  const given = Buffer.from(typeof candidate === "string" ? candidate.trim() : "", "utf8");
+  const expected = Buffer.from(GATEWAY_TOKEN, "utf8");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
 
 function randomId() {
   return randomUUID().replace(/-/g, "");
@@ -1411,7 +1418,17 @@ function startBridge() {
     res.end("Agentorium Claw3D Gateway Bridge\n");
   });
 
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    verifyClient: ({ origin }) => {
+      if (!origin) return true;
+      try {
+        return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(origin).hostname);
+      } catch {
+        return false;
+      }
+    },
+  });
   wss.on("connection", (ws) => {
     let connected = false;
     let globalSeq = 0;
@@ -1428,7 +1445,6 @@ function startBridge() {
       send(frame);
     };
 
-    activeSendEventFns.add(sendEventFn);
     send({ type: "event", event: "connect.challenge", payload: { nonce: randomId() } });
 
     ws.on("message", async (raw) => {
@@ -1443,7 +1459,13 @@ function startBridge() {
       if (typeof id !== "string" || typeof method !== "string") return;
 
       if (method === "connect") {
+        if (!isValidToken(params?.auth?.token)) {
+          send(resErr(id, "unauthorized", "Invalid or missing gateway token. Use the CLAW3D_GATEWAY_TOKEN value."));
+          ws.close(1008, "unauthorized");
+          return;
+        }
         connected = true;
+        activeSendEventFns.add(sendEventFn);
         const effective = getEffectiveAgents();
         const defaultAgentId = getDefaultAgentId();
         send({

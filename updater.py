@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -177,39 +178,128 @@ def _extract_zip(archive: Path, staging: Path) -> None:
             target.write_bytes(zf.read(info))
 
 
-def _apply_staged(staging: Path, backup: Path) -> None:
-    """Copy staged files over the app folder; restore everything on failure."""
-    replaced: list[tuple[Path, Path]] = []
-    created: list[Path] = []
+_APPLY_LOCK = threading.Lock()
+STAGED_SUFFIX = ".update-new"
+APPLY_LAST = ("updater.py", "server.py", "VERSION")
+
+
+def _wait_for_apply() -> None:
+    if _APPLY_LOCK.acquire(timeout=60):
+        _APPLY_LOCK.release()
+
+
+atexit.register(_wait_for_apply)
+
+
+def _lock_file(folder: Path) -> Any:
+    folder.mkdir(parents=True, exist_ok=True)
+    handle = (folder / "apply.lock").open("a+b")
+    if os.name == "nt":
+        import msvcrt
+
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            handle.close()
+            raise
+    return handle
+
+
+def _rollback(journal: Path) -> None:
+    plan = json.loads(journal.read_text(encoding="utf-8"))
+    backup = Path(plan["backup"])
+    for rel in plan["replaced"]:
+        dest = BASE_DIR / rel
+        staged = dest.with_name(dest.name + STAGED_SUFFIX)
+        shutil.copyfile(backup / rel, staged)
+        os.replace(staged, dest)
+    for rel in plan["created"]:
+        (BASE_DIR / rel).unlink(missing_ok=True)
+    for rel in plan["created"]:
+        (BASE_DIR / (rel + STAGED_SUFFIX)).unlink(missing_ok=True)
+    journal.unlink()
+
+
+def recover_interrupted_update(folder: Path | None = None) -> None:
+    folder = folder or WORK_DIR
+    journal = folder / "journal.json"
+    if not journal.is_file():
+        return
     try:
-        for src in sorted(p for p in staging.rglob("*") if p.is_file()):
-            rel = src.relative_to(staging)
-            top = rel.parts[0].lower()
-            if top in PROTECTED_TOP or top.startswith(".env.") and top != ".env.example" or top.endswith(".exe"):
-                continue
-            dest = BASE_DIR / rel
-            if rel.as_posix() in KEEP_IF_EXISTS and dest.exists():
-                continue
-            if dest.is_file():
-                if dest.read_bytes() == src.read_bytes():
-                    continue
-                saved = backup / rel
-                saved.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(dest, saved)
-                replaced.append((dest, saved))
-            else:
+        handle = _lock_file(folder)
+    except OSError:
+        raise RuntimeError("Another instance is installing an update.") from None
+    try:
+        if journal.is_file():
+            _rollback(journal)
+            applog.warn("update", "An interrupted update was rolled back.")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"Restoring an interrupted update failed: {exc}") from None
+    finally:
+        handle.close()
+
+
+def _apply_staged(staging: Path, backup: Path) -> None:
+    changes: list[tuple[str, Path, Path, bool]] = []
+    for src in sorted(p for p in staging.rglob("*") if p.is_file()):
+        rel = src.relative_to(staging)
+        top = rel.parts[0].lower()
+        if top in PROTECTED_TOP or top.startswith(".env.") and top != ".env.example" or top.endswith(".exe"):
+            continue
+        dest = BASE_DIR / rel
+        if rel.as_posix() in KEEP_IF_EXISTS and dest.exists():
+            continue
+        exists = dest.is_file()
+        if exists and dest.read_bytes() == src.read_bytes():
+            continue
+        changes.append((rel.as_posix(), src, dest, exists))
+    changes.sort(key=lambda c: APPLY_LAST.index(c[0]) + 1 if c[0] in APPLY_LAST else 0)
+
+    folder = backup.parent
+    journal = folder / "journal.json"
+    with _APPLY_LOCK:
+        staged: list[Path] = []
+        try:
+            handle = _lock_file(folder)
+        except OSError as exc:
+            raise RuntimeError(f"Another instance is installing an update: {exc}") from None
+        try:
+            for rel, src, dest, exists in changes:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                created.append(dest)
-            shutil.copyfile(src, dest)
-    except OSError as exc:
-        for dest, saved in replaced:
-            shutil.copyfile(saved, dest)
-        for dest in created:
-            dest.unlink(missing_ok=True)
-        raise RuntimeError(f"A fájlok cseréje nem sikerült, visszaállítva: {exc}") from None
+                temp = dest.with_name(dest.name + STAGED_SUFFIX)
+                staged.append(temp)
+                shutil.copyfile(src, temp)
+                if exists:
+                    saved = backup / rel
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dest, saved)
+            plan = {
+                "backup": str(backup),
+                "replaced": [c[0] for c in changes if c[3]],
+                "created": [c[0] for c in changes if not c[3]],
+            }
+            pending = journal.with_suffix(".tmp")
+            pending.write_text(json.dumps(plan), encoding="utf-8")
+            os.replace(pending, journal)
+            for temp, (_, _, dest, _) in zip(staged, changes):
+                os.replace(temp, dest)
+            journal.unlink()
+        except OSError as exc:
+            try:
+                if journal.is_file():
+                    _rollback(journal)
+                for temp in staged:
+                    temp.unlink(missing_ok=True)
+            except (OSError, ValueError) as again:
+                raise RuntimeError(f"Replacing the files failed and will be rolled back at the next start: {again}") from None
+            raise RuntimeError(f"Replacing the files failed, changes rolled back: {exc}") from None
+        finally:
+            handle.close()
 
 
 def _install_zip() -> None:
+    recover_interrupted_update()
     shutil.rmtree(WORK_DIR, ignore_errors=True)
     staging = WORK_DIR / "staging"
     staging.mkdir(parents=True, exist_ok=True)
@@ -283,7 +373,10 @@ class UpdateManager:
         self._busy_check: Callable[[], bool] = lambda: False
         self._server_shutdown: Callable[[], None] | None = None
         self.exit_code = 0
-        # The version this process is running; VERSION on disk may move ahead.
+        try:
+            recover_interrupted_update()
+        except RuntimeError as exc:
+            applog.error("update", str(exc))
         self.current_version = read_local_version()
         self.status: dict[str, Any] = {
             "state": "idle",
@@ -426,19 +519,20 @@ class UpdateManager:
         self._thread.start()
 
     def _loop(self) -> None:
-        time.sleep(4)  # let the app finish booting
-        next_run = 0.0
+        time.sleep(4)
+        last_run: float | None = None
+        retry = False
         startup = True
         while True:
-            if time.monotonic() >= next_run:
-                delay = self.settings()["interval_hours"] * 3600
+            delay = 600 if retry else self.settings()["interval_hours"] * 3600
+            if last_run is None or time.monotonic() >= last_run + delay:
                 try:
-                    if not self._auto_cycle(startup):
-                        delay = 600  # deferred while agents work: retry soon
+                    retry = not self._auto_cycle(startup)
                 except Exception as exc:
+                    retry = False
                     self._set(state="error", message=str(exc))
                 startup = False
-                next_run = time.monotonic() + delay
+                last_run = time.monotonic()
             self._wake.wait(timeout=60)
             self._wake.clear()
 

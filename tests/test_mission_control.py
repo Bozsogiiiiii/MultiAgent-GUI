@@ -10,6 +10,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -1088,6 +1089,153 @@ class TestUpdater(unittest.TestCase):
         self.assertEqual((app / ".env").read_text(encoding="utf-8"), "secret")
         self.assertEqual((app / "configs/cliproxy-config.yaml").read_text(encoding="utf-8"), "mine")
         self.assertEqual((app / "server.py").read_text(encoding="utf-8"), "old-new")
+
+
+class TestRequestAndStateHardening(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        import server
+
+        cls.server = server
+        cls.httpd = server.MissionHTTPServer(("127.0.0.1", 0), server.MissionRequestHandler)
+        cls.port = cls.httpd.server_address[1]
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def _exchange(self, request: bytes) -> bytes:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(request)
+            sock.shutdown(socket.SHUT_WR)
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    return b"".join(chunks)
+                chunks.append(chunk)
+
+    def _request(self, method: str, headers: list[str], body: bytes = b"") -> bytes:
+        head = "\r\n".join([f"{method} /api/pool HTTP/1.1", *headers])
+        return self._exchange(head.encode("ascii") + b"\r\n\r\n" + body)
+
+    def test_host_and_origin_are_enforced(self) -> None:
+        host = f"Host: 127.0.0.1:{self.port}"
+        for good in (host, f"Host: localhost:{self.port}", f"Host: [::1]:{self.port}"):
+            self.assertIn(b" 200 ", self._request("GET", [good, "Connection: close"]).split(b"\r\n")[0])
+        for bad in (f"Host: evil.example:{self.port}", "Host: 127.0.0.1:1", "Host: 127.0.0.1"):
+            self.assertIn(b" 403 ", self._request("GET", [bad]).split(b"\r\n")[0])
+        for origin in ("http://evil.example", "http://localhost:1", "null"):
+            self.assertIn(b" 403 ", self._request("GET", [host, f"Origin: {origin}"]).split(b"\r\n")[0])
+
+    def test_rejected_body_is_never_parsed_as_a_request(self) -> None:
+        host = f"Host: 127.0.0.1:{self.port}"
+        smuggled = f"GET /api/state HTTP/1.1\r\n{host}\r\n\r\n".encode("ascii")
+        cases = (
+            (b" 413 ", "POST", [host, "Content-Type: application/json", "Content-Length: 6000000"]),
+            (b" 415 ", "POST", [host, "Content-Type: text/plain", f"Content-Length: {len(smuggled)}"]),
+            (b" 403 ", "POST", [f"Host: evil.example:{self.port}", f"Content-Length: {len(smuggled)}"]),
+            (b" 400 ", "GET", [host, f"Content-Length: {len(smuggled)}"]),
+            (b" 400 ", "POST", [host, "Transfer-Encoding: chunked"]),
+        )
+        for status, method, headers in cases:
+            reply = self._request(method, headers, smuggled)
+            self.assertIn(status, reply.split(b"\r\n")[0])
+            self.assertEqual(reply.count(b"HTTP/1.1 "), 1, reply[:200])
+
+    def test_unparsable_token_file_is_left_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            token = Path(tmp) / "claude-test.json"
+            token.write_text('{"refresh_token": "x', encoding="utf-8")
+            self.server._ensure_account_prefix(token, {})
+            self.assertEqual(token.read_text(encoding="utf-8"), '{"refresh_token": "x')
+
+    def test_native_mode_keeps_foreign_endpoints(self) -> None:
+        data = {"env": {"ANTHROPIC_BASE_URL": "https://proxy.example", "NO_PROXY": "127.0.0.1,localhost,::1"}}
+        cleaned, changed = self.server._strip_ccr_from_claude_settings_dict(json.loads(json.dumps(data)))
+        self.assertFalse(changed)
+        self.assertEqual(cleaned, data)
+
+    def test_configure_keeps_omitted_fields(self) -> None:
+        state = self.server.STATE
+        state.upsert_agent("cfg-test", route_primary="a,b", route_fallback_1="c,d")
+        ok, result = state.update_agent_config("cfg-test", {"name": "Renamed", "role": "Tester"})
+        self.assertTrue(ok)
+        agent = result["agent"]
+        self.assertEqual((agent["name"], agent["role"]), ("Renamed", "Tester"))
+        self.assertEqual((agent["route_primary"], agent["route_fallback_1"]), ("a,b", "c,d"))
+
+    def _post(self, path: str, body: bytes, extra: tuple[str, ...] = ()) -> bytes:
+        head = "\r\n".join([
+            f"POST {path} HTTP/1.1",
+            f"Host: 127.0.0.1:{self.port}",
+            "Content-Type: application/json",
+            f"Content-Length: {len(body)}",
+            "Connection: close",
+            *extra,
+        ])
+        return self._exchange(head.encode("ascii") + b"\r\n\r\n" + body)
+
+    def test_invalid_content_length_closes_the_connection(self) -> None:
+        for value in ("-1", "abc"):
+            reply = self._request("POST", [f"Host: 127.0.0.1:{self.port}", f"Content-Length: {value}"], b"GET / HTTP/1.1\r\n\r\n")
+            self.assertIn(b" 400 ", reply.split(b"\r\n")[0])
+            self.assertEqual(reply.count(b"HTTP/1.1 "), 1)
+
+    def test_malformed_input_gets_an_error_response(self) -> None:
+        deep = b'{"a":' + b"[" * 200000 + b"]" * 200000 + b"}"
+        cases = (
+            (b" 400 ", self._post("/api/hook", deep)),
+            (b" 403 ", self._post("/api/hook", b"{}", ("Origin: http://[x",))),
+            (b" 400 ", self._post("/api/project", b'{"path": "a\\u0000b"}')),
+            (b" 400 ", self._post("/api/update/settings", b'{"interval_hours": true}')),
+            (b" 400 ", self._post("/api/settings/api-keys", b'{"keys": {"GROQ_API_KEY": "a\\u0000b"}, "sync": false}')),
+        )
+        for status, reply in cases:
+            self.assertIn(status, reply.split(b"\r\n")[0], reply[:300])
+
+    def test_lone_surrogate_does_not_break_state(self) -> None:
+        reply = self._post("/api/hook", b'{"hook_event_name": "Notification", "message": "x \\ud83d"}')
+        self.assertIn(b" 200 ", reply.split(b"\r\n")[0])
+        status, _ = _http_json(f"http://127.0.0.1:{self.port}/api/state")
+        self.assertEqual(status, 200)
+
+    def test_nested_subagent_keeps_its_parent(self) -> None:
+        state = self.server.STATE
+        state.upsert_agent("nested-child", parent_id="nested-parent")
+        state.ingest_hook({"hook_event_name": "PreToolUse", "agent_id": "nested-child", "tool_name": "Read"})
+        self.assertEqual(state.agents["nested-child"]["parent_id"], "nested-parent")
+
+    def test_bom_env_file_keeps_first_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_bytes(b"\xef\xbb\xbfMC_TEST_BOM=yes\nMC_TEST_NUL=a\x00b\n")
+            saved = set(self.server._DOTENV_LOADED_KEYS)
+            self.server._DOTENV_LOADED_KEYS.clear()
+            try:
+                self.server.load_dotenv(env_file)
+                self.assertEqual(os.environ.get("MC_TEST_BOM"), "yes")
+                self.assertIsNone(os.environ.get("MC_TEST_NUL"))
+            finally:
+                os.environ.pop("MC_TEST_BOM", None)
+                self.server._DOTENV_LOADED_KEYS.clear()
+                self.server._DOTENV_LOADED_KEYS.update(saved)
+
+    def test_large_roster_is_capped(self) -> None:
+        state = self.server.STATE
+        for index in range(300):
+            state.upsert_agent(f"bulk-{index}", name="N" * 200, broadcast=False)
+        try:
+            context = state._build_mission_context_prompt("bulk-0", state.agents["bulk-0"])
+            self.assertLess(len(context), 14000)
+        finally:
+            for index in range(300):
+                state.agents.pop(f"bulk-{index}", None)
 
 
 class TestDocumentation(unittest.TestCase):

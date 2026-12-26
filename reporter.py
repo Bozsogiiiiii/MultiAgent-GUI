@@ -50,10 +50,10 @@ def build_report(error: str, model: str, provider: str, version: str, note: str 
         "Error code: {code} — {title}".format(**errorcodes.classify(error)),
         "",
         "Error:",
-        error.strip()[:1000],
+        redact(error.strip())[:1000],
     ]
     if note.strip():
-        lines += ["", "Note:", note.strip()[:500]]
+        lines += ["", "Note:", redact(note.strip())[:500]]
     problems = applog.recent_problems(8)
     if problems:
         lines += ["", "Last logged errors:", *problems]

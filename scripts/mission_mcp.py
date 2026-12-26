@@ -235,7 +235,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, 
             return False, {"ok": False, "error": "agent_id is required"}
         try:
             limit = max(1, min(int(args.get("limit", 20) or 20), 100))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             limit = 20
         enc_id = urllib.parse.quote(agent_id, safe="")
         return _http_json("GET", f"/api/agents/{enc_id}/messages?limit={limit}")
@@ -319,7 +319,7 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, 
             return True, p_res
         try:
             timeout_s = max(5, min(int(args.get("timeout_seconds", 120) or 120), 150))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             timeout_s = 120
         msg_obj = p_res.get("message") if isinstance(p_res.get("message"), dict) else {}
         after_id = urllib.parse.quote(str(msg_obj.get("id") or ""), safe="")
@@ -336,8 +336,9 @@ def _handle_tool_call(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, 
             return False, {"ok": False, "error": "agent_id is required"}
         body = {"agent_id": agent_id}
         for key in ("name", "role", "route_primary", "route_fallback_1", "route_fallback_2", "route_fallback_3"):
-            if key in args and args[key] is not None:
-                body[key] = str(args[key]).strip()
+            val = args.get(key)
+            if val is not None and str(val).strip():
+                body[key] = str(val).strip()
         return _http_json("POST", "/api/agents/config", payload=body)
 
     if name == "list_available_models":
@@ -451,7 +452,7 @@ def main() -> int:
             continue
         try:
             req = json.loads(text)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             _write_message({
                 "jsonrpc": "2.0",
                 "id": None,
@@ -460,9 +461,19 @@ def main() -> int:
             continue
         if not isinstance(req, dict):
             continue
-        resp = _handle_request(req)
-        if resp is not None:
-            _write_message(resp)
+        try:
+            resp = _handle_request(req)
+            if resp is not None:
+                _write_message(resp)
+        except Exception as exc:
+            try:
+                _write_message({
+                    "jsonrpc": "2.0",
+                    "id": req.get("id"),
+                    "error": {"code": -32603, "message": f"Internal error: {type(exc).__name__}"},
+                })
+            except (ValueError, RecursionError):
+                pass
     return 0
 
 
