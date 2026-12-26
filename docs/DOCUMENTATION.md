@@ -93,7 +93,10 @@ To end a task early, press **Stop**, which replaces **Send** while an agent is w
 | **Blocked** | Waiting for your permission. |
 | **Completed** | A subagent has finished. |
 
-### 4.3 Three views
+### 4.3 Four views
+
+- **Loom** is the default for new installations. Your saved view takes precedence. Select an agent by name or from the list to follow its route and open chat. **Filter activity** limits the log to that agent. Use **Reduce motion**, **Low detail**, or **Reset camera** (Escape) as needed. If WebGL fails, the dashboard shows Normal without changing your preference.
+- The permission strip shows one request at a time. Both decisions pause for 600 ms after a change. Scroll to the end of long commands before approving. Bracketed Unicode codes flag hidden characters.
 
 - **Normal** shows the agents as a tree, with a message field on every card.
 - **Office 3D** shows them in a 3D office. Drag to turn the camera, scroll to zoom.
@@ -110,7 +113,7 @@ The upper part is the chat with the selected agent. The lower part shows **Live 
 | Keys | Action |
 |---|---|
 | `Ctrl+1` / `Ctrl+2` | Dashboard / Agent Designer |
-| `Alt+1` / `Alt+2` / `Alt+3` | Normal / Office 3D / Office 2D |
+| `Alt+1` / `Alt+2` / `Alt+3` / `Alt+4` | Normal / Office 3D / Office 2D / Loom |
 | `Enter` | Send the message |
 | `Esc` | Close the open window |
 

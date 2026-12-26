@@ -13,6 +13,7 @@ Agentorium is a local web server written with the Python 3.12 standard library, 
 | Server | Python 3.12 stdlib, `ThreadingHTTPServer`, SSE | `server.py` |
 | Interface | HTML, CSS, JavaScript without a framework or build step | `static/index.html`, `static/styles.css`, `static/app.js` |
 | Translations | One file per language, English as the fallback | `static/i18n.js`, `static/locales/` |
+| Loom | Lazy-loaded Three.js scene driven by mission snapshots and SSE | `static/loom.js`, `static/app.js` |
 | Office views | Three.js (bundled) and 2D canvas | `static/office3d.js`, `static/office2d_embed.js`, `static/office.*` |
 | Desktop window | pywebview and Edge WebView2 | `desktop_app.py` |
 | Hook bridge | Python stdlib | `hooks/mission_hook.py` |
@@ -197,7 +198,7 @@ Invoke-RestMethod http://127.0.0.1:8787/api/prompt -Method Post -ContentType "ap
 | `POST /api/agents/config` | `agent_id`, `name?`, `role?`, `route_primary?`, `route_fallback_1..3?` | Change an agent's model/fallback/metadata. |
 | `POST /api/team/deploy` | `team_name`, `agents[]` | Deploy a team / harness. |
 | `POST /api/project` | `path` | Change the active project directory. |
-| `POST /api/prefs` | `visual_mode` (`normal`\|`office3d`\|`office2d`) | Save the visual mode. |
+| `POST /api/prefs` | `visual_mode` (`loom`\|`normal`\|`office3d`\|`office2d`) | Save the visual mode. |
 | `POST /api/state/reset` | `{}` | Reset the state. |
 | `POST /api/demo/start` / `POST /api/demo/stop` | `{}` | Start / stop the demo swarm. |
 | `POST /api/claw3d/start` | `{}` | Start the Claw3D server. |

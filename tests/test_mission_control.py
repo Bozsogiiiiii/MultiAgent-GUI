@@ -365,6 +365,7 @@ class TestMissionControlIntegration(unittest.TestCase):
             ("/", "text/html", "Agentorium"),
             ("/static/styles.css", "text/css", "--"),
             ("/static/app.js", "javascript", "EventSource"),
+            ("/static/loom.js", "javascript", "mount"),
             ("/static/office3d.js", "javascript", "MissionOffice3D"),
             ("/static/office2d_embed.js", "javascript", "MissionOffice2D"),
             ("/static/vendor/three/three.module.js", "javascript", "three.core.js"),
@@ -399,7 +400,7 @@ class TestMissionControlIntegration(unittest.TestCase):
         for key in ("project_dir", "ui_prefs", "demo_running", "agents", "permissions", "activities", "worktrees", "pool"):
             self.assertIn(key, state, f"Missing key in /api/state: {key}")
         self.assertIsInstance(state["ui_prefs"], dict)
-        self.assertIn(state["ui_prefs"].get("visual_mode"), ("normal", "office3d", "office2d"))
+        self.assertIn(state["ui_prefs"].get("visual_mode"), ("loom", "normal", "office3d", "office2d"))
         self.assertIsInstance(state["agents"], list)
         self.assertIsInstance(state["permissions"], list)
         self.assertIsInstance(state["activities"], list)
@@ -908,6 +909,17 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=3)
+
+    def test_loom_default_and_saved_view(self) -> None:
+        proc, url = self._start_server()
+        self.assertEqual(_http_json(f"{url}/api/state")[1]["ui_prefs"]["visual_mode"], "loom")
+        for mode in ("normal", "office2d", "loom"):
+            status, response = _http_json(f"{url}/api/prefs", method="POST", json_body={"visual_mode": mode})
+            self.assertEqual(status, 200)
+            self.assertEqual(response["ui_prefs"]["visual_mode"], mode)
+            self._stop_server(proc)
+            proc, url = self._start_server()
+            self.assertEqual(_http_json(f"{url}/api/state")[1]["ui_prefs"]["visual_mode"], mode)
 
     def test_persistence_across_restart_and_reset(self) -> None:
         proc1, url1 = self._start_server()

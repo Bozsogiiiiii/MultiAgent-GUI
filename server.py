@@ -39,7 +39,7 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 DATA_DIR = BASE_DIR / "data"
 STATE_FILE = DATA_DIR / "mission_state.json"
-VALID_VISUAL_MODES = ("normal", "office3d", "office2d")
+VALID_VISUAL_MODES = ("loom", "normal", "office3d", "office2d")
 PERSIST_MAX_MESSAGES = 80
 PERSIST_MAX_ACTIVITIES = 150
 TOOL_IDLE_TIMEOUT_S = 1800.0
@@ -3196,7 +3196,7 @@ class MissionControlState:
         # Agent id -> event that is set when the user asks to stop that run.
         self._active_runs: dict[str, threading.Event] = {}
         self.project_dir: str = str(BASE_DIR)
-        self.ui_prefs: dict[str, Any] = {"visual_mode": "normal"}
+        self.ui_prefs: dict[str, Any] = {"visual_mode": "loom"}
         self.demo_running: bool = False
         self.agents: dict[str, dict[str, Any]] = {}
         self.simulated_agents: set[str] = set()
