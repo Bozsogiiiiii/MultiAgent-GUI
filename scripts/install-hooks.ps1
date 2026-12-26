@@ -1,21 +1,3 @@
-<#
-.SYNOPSIS
-    Safely merges Agentorium hooks from configs\claude-hooks.json
-    into $env:USERPROFILE\.claude\settings.json using Python stdlib json
-    (case-sensitive, so duplicate-case env keys like NO_PROXY / no_proxy are preserved).
-
-.PARAMETER HooksConfigPath
-    Path to the source hooks JSON file. Defaults to configs\claude-hooks.json.
-
-.PARAMETER SettingsPath
-    Target Claude settings.json path. Defaults to $env:USERPROFILE\.claude\settings.json.
-
-.PARAMETER DryRun
-    Show what would change without modifying settings.json.
-
-.PARAMETER Uninstall
-    Remove hook entries that match those in configs\claude-hooks.json.
-#>
 [CmdletBinding()]
 param(
     [string]$HooksConfigPath = "",
@@ -71,7 +53,8 @@ def main() -> int:
         print("Nothing to install. Create configs\\claude-hooks.json and re-run.")
         return 0
 
-    source_raw = hooks_cfg_path.read_text(encoding="utf-8-sig")
+    repo_root = hooks_cfg_path.resolve().parent.parent.as_posix()
+    source_raw = hooks_cfg_path.read_text(encoding="utf-8-sig").replace("{{REPO_ROOT}}", json.dumps(repo_root)[1:-1])
     source_obj = json.loads(source_raw)
     source_hooks = source_obj.get("hooks") if isinstance(source_obj, dict) else None
     if not isinstance(source_hooks, dict) or not source_hooks:

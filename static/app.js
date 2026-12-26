@@ -1,4 +1,3 @@
-/* Agentorium — Unified Real-Time UI (Normal | Office 3D | Office 2D) */
 (() => {
   'use strict';
 
@@ -98,7 +97,6 @@
       const saved = window.localStorage.getItem(VISUAL_MODE_STORAGE_KEY);
       if (isValidVisualMode(saved)) return saved;
     } catch {
-      // ignore storage errors
     }
     return 'normal';
   }
@@ -108,7 +106,6 @@
     try {
       window.localStorage.setItem(VISUAL_MODE_STORAGE_KEY, mode);
     } catch {
-      // ignore storage errors
     }
   }
 
@@ -127,7 +124,7 @@
     eventSource: null,
     reconnectTimer: null,
     reconnectDelay: 1200,
-    drafts: new Map(), // Preserve inline prompt drafts across re-renders
+    drafts: new Map(),
     resolvingPerms: new Set(),
     sendingAgents: new Set(),
     connectorRaf: null,
@@ -144,7 +141,6 @@
     claw3dPollTimer: null,
   };
 
-  // DOM Cache
   const els = {
     sseIndicator: document.getElementById('sse-indicator'),
     sseLabel: document.getElementById('sse-label'),
@@ -326,8 +322,6 @@
     editingAgentId: '',
   };
 
-  /* -------------------- Utilities -------------------- */
-
   function formatTime(ts) {
     if (!ts) return '';
     const date = typeof ts === 'number'
@@ -435,12 +429,9 @@
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
-    // Static trusted icon path definitions only
     svg.innerHTML = pathMarkup;
     return svg;
   }
-
-  /* -------------------- Claw3D & Office 2D Renderer Bridges -------------------- */
 
   function getOfficeSnapshot() {
     return {
@@ -601,7 +592,6 @@
           startDisabled: true,
         });
       } catch {
-        // Keep polling through brief startup latency
       }
       pollClaw3dUntilReady(attemptsLeft - 1);
     }, 1000);
@@ -655,7 +645,6 @@
     const autoStart = options.autoStart !== false;
     if (state.claw3dStarting || state.claw3dChecking) return;
 
-    // If iframe already loaded, keep it visible immediately while verifying server silently
     if (!state.claw3dLoaded) {
       updateClaw3dToolbar('starting', `Checking :${state.claw3dPort}...`);
       showClaw3dOverlay({
@@ -682,7 +671,6 @@
       }
 
       if (state.claw3dLoaded) {
-        // Server went offline after being loaded; hide stale frame & show recovery overlay
         state.claw3dLoaded = false;
         if (els.iframeClaw3d) {
           els.iframeClaw3d.classList.add('hidden');
@@ -821,7 +809,6 @@
         body: JSON.stringify({ visual_mode: mode }),
       });
     } catch {
-      // Non-fatal if server doesn't persist prefs yet
     }
   }
 
@@ -872,8 +859,6 @@
       persistVisualMode(next);
     }
   }
-
-  /* -------------------- State Normalization -------------------- */
 
   function arrayFromCollection(val) {
     if (!val) return [];
@@ -997,8 +982,6 @@
     }
     return count;
   }
-
-  /* -------------------- Rendering -------------------- */
 
   function renderAll() {
     renderCountersAndDemo();
@@ -1288,7 +1271,6 @@
           try {
             restored.setSelectionRange(focusRange[0], focusRange[1]);
           } catch {
-            // ignore
           }
         }
       }
@@ -1908,8 +1890,6 @@
     }
   }
 
-  /* -------------------- Actions -------------------- */
-
   async function resolvePermission(requestId, decision) {
     if (state.resolvingPerms.has(requestId)) return;
     state.resolvingPerms.add(requestId);
@@ -2167,8 +2147,6 @@
     }
   }
 
-  /* -------------------- Tabs -------------------- */
-
   function switchTab(tabName) {
     if (!els.tabViews[tabName]) return;
     state.activeTab = tabName;
@@ -2402,8 +2380,6 @@
       state.reconnectTimer = window.setTimeout(connectSse, delay);
     };
   }
-
-  /* -------------------- Settings Modal (OAuth Pool & API Keys) -------------------- */
 
   async function copyText(text, successMsg) {
     const val = String(text || '').trim();
@@ -3307,7 +3283,6 @@
         }
       }
     } catch {
-      // ignore transient poll errors
     }
   }
 
@@ -3482,20 +3457,15 @@
     }
   }
 
-  /* -------------------- Event Wiring -------------------- */
-
   function bindEvents() {
-    // Primary 2-tab switcher
     for (const btn of els.tabBtns) {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     }
 
-    // Center Stage 3-way visual mode switcher
     for (const btn of els.modeBtns) {
       btn.addEventListener('click', () => setVisualMode(btn.dataset.visualMode, { persist: true }));
     }
 
-    // Claw3D overlay & toolbar controls
     if (els.btnClaw3dStart) {
       els.btnClaw3dStart.addEventListener('click', () => startClaw3d(true));
     }
@@ -3513,7 +3483,6 @@
       });
     }
 
-    // Two-way postMessage sync with embedded Claw3D 3D Office
     window.addEventListener('message', (e) => {
       if (!e || !e.data || typeof e.data !== 'object') return;
       if (e.data.type !== 'mc:select_agent' || !e.data.agentId) return;
@@ -3526,7 +3495,6 @@
       selectAgent(String(e.data.agentId), { fromClaw3d: true });
     });
 
-    // Dock sub-tabs
     for (const btn of els.dockTabs) {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.dock;
@@ -3539,13 +3507,11 @@
       });
     }
 
-    // Project directory form
     els.projectForm.addEventListener('submit', (e) => {
       e.preventDefault();
       setProjectPath(els.projectInput.value);
     });
 
-    // Demo & Session controls
     els.btnDemoStart.addEventListener('click', startDemo);
     els.btnEmptyDemo.addEventListener('click', startDemo);
     els.btnDemoStop.addEventListener('click', stopDemo);
@@ -3553,11 +3519,9 @@
       els.btnClearSession.addEventListener('click', clearSession);
     }
 
-    // Refresh buttons
     els.btnRefreshPool.addEventListener('click', () => refreshPool());
     els.btnRefreshWorktrees.addEventListener('click', refreshWorktrees);
 
-    // Modal controls
     els.btnNewAgent.addEventListener('click', openNewAgentModal);
     els.btnEmptyNew.addEventListener('click', openNewAgentModal);
     els.btnDesignerSpawn.addEventListener('click', openNewAgentModal);
@@ -3568,7 +3532,6 @@
     });
     els.agentForm.addEventListener('submit', submitNewAgent);
 
-    // Designer toolbar controls & Team Preset dropdown
     els.btnDesignerReload.addEventListener('click', () => {
       els.iframeDesigner.setAttribute('src', `/designer?t=${Date.now()}`);
     });
@@ -3584,7 +3547,6 @@
       }
     });
 
-    // Docked Quick Prompt Bar (Office 3D & Office 2D modes)
     if (els.quickPromptForm) {
       els.quickPromptForm.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -3598,7 +3560,6 @@
       });
     }
 
-    // Right panel chat composer
     els.chatInput.addEventListener('input', () => {
       els.chatInput.style.height = 'auto';
       els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 110)}px`;
@@ -3623,7 +3584,6 @@
       }
     });
 
-    // Settings Modal controls
     if (els.btnOpenSettings) {
       els.btnOpenSettings.addEventListener('click', () => openSettingsModal('oauth'));
     }
@@ -3768,7 +3728,6 @@
       }
     });
 
-    // Keep SVG hierarchy connectors crisp on resize/scroll
     window.addEventListener('resize', scheduleConnectors);
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(scheduleConnectors);
@@ -3776,8 +3735,6 @@
       ro.observe(els.treeViewport);
     }
   }
-
-  /* -------------------- Error reports -------------------- */
 
   const reportedMessages = new Set();
 
@@ -3860,7 +3817,7 @@
   let loggedClientErrors = 0;
 
   function logClientError(message) {
-    if (loggedClientErrors >= 50) return; // never flood the log from a render loop
+    if (loggedClientErrors >= 50) return;
     loggedClientErrors += 1;
     fetch('/api/log/client', {
       method: 'POST',
@@ -3932,7 +3889,6 @@
       renderGithub(data);
       if (data.logged_in || !data.required) delay = 30000;
     } catch {
-      // server restarting
     }
     githubTimer = window.setTimeout(loadGithubStatus, delay);
   }
@@ -3957,7 +3913,6 @@
 
   function renderUpdate(data) {
     if (!updateUi.loadedVersion) updateUi.loadedVersion = data.current_version;
-    // The backend restarted on a new version: reload to pick up the new UI files.
     if (data.current_version !== updateUi.loadedVersion) {
       window.location.reload();
       return;
@@ -3997,7 +3952,6 @@
     try {
       renderUpdate(await apiFetch('/api/update/status'));
     } catch {
-      // Server is restarting; try again shortly.
       window.clearTimeout(updateUi.timer);
       updateUi.timer = window.setTimeout(loadUpdateStatus, 3000);
     }

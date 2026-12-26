@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""Agentorium — Native Windows 11 Desktop Application.
-
-Wraps the local Agentorium UI inside a native Microsoft Edge WebView2
-window (via pywebview) with hardware-accelerated WebGL2/Three.js support for
-embedded Claw3D 3D Office and Office 2D views, and cleanly manages local backend
-services (CLIProxyAPI, CCR Router, Claw3D WS bridge, Claw3D 3D Office, and
-Agentorium HTTP server) with zero stray console windows.
-"""
 
 from __future__ import annotations
 
@@ -39,7 +31,7 @@ from typing import Any
 if os.name == "nt":
     import winreg
 else:
-    winreg = None  # type: ignore[assignment]
+    winreg = None
 
 APP_USER_MODEL_ID = "Agentorium.Desktop.1"
 WINDOW_TITLE = "Agentorium"
@@ -51,15 +43,11 @@ DEFAULT_CLAW3D_PORT = 3000
 DEFAULT_CLAW3D_BRIDGE_PORT = 18789
 DEFAULT_CLAW3D_GATEWAY_TOKEN = "mission-control-local"
 
-# Ensure standard streams exist in PyInstaller --windowed mode so print() inside
-# server.py or sync-ccr-config.py never raises AttributeError.
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-# Keep unused stdlib imports referenced so static analyzers and PyInstaller
-# always retain them for dynamic loading of server.py and sync-ccr-config.py.
 _BUNDLED_STDLIB = (
     datetime,
     http.server,
@@ -300,7 +288,6 @@ def resolve_repo_root() -> Path:
 
 
 def refresh_windows_path() -> None:
-    """Merge Machine + User registry PATH so Explorer double-click finds node/ccr/claude."""
     if os.name != "nt" or winreg is None:
         return
     parts: list[str] = []
@@ -321,7 +308,6 @@ def refresh_windows_path() -> None:
     existing = os.environ.get("PATH", "")
     parts.extend(p.strip() for p in existing.split(";") if p.strip())
 
-    # Common npm/node fallbacks on Windows
     appdata = os.environ.get("APPDATA", "")
     if appdata:
         parts.append(os.path.join(appdata, "npm"))
@@ -340,7 +326,6 @@ def refresh_windows_path() -> None:
 
 
 def load_dotenv(env_path: Path) -> None:
-    """Load .env safely without crashing on empty values or overriding existing env vars."""
     if not env_path.is_file():
         return
     try:
@@ -453,7 +438,6 @@ class DesktopServiceManager:
         self._log_lines: list[str] = []
 
     def _log_stream(self, name: str) -> Any:
-        """File that receives a sidecar's console output (fresh each start)."""
         try:
             log_dir = self.repo_root / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
@@ -746,12 +730,10 @@ class DesktopServiceManager:
                 except Exception:
                     pass
 
-        # Start Agentorium server immediately for snappy UX
         notify("Starting Agentorium server...")
         self.start_mission_control()
         notify("Starting Claw3D 3D Office, CLIProxyAPI & CCR Router...")
 
-        # Boot auxiliary services concurrently so splash screen stays fast
         threads: list[threading.Thread] = []
         if not self.no_claw3d:
             threads.append(threading.Thread(target=self.start_claw3d, name="start-claw3d", daemon=True))
@@ -764,7 +746,6 @@ class DesktopServiceManager:
 
         ready = self.wait_for_api(timeout=10.0)
 
-        # Wait briefly for sidecars so initial UI pool pills & Claw3D status are accurate
         join_deadline = time.monotonic() + 5.0
         for t in threads:
             remaining = max(0.0, join_deadline - time.monotonic())
@@ -786,7 +767,6 @@ class DesktopServiceManager:
             httpd = self.http_server
             server_mod = self.server_module
 
-        # 1. Stop any running demo, lazily started Claw3D server, & close HTTP server cleanly
         if server_mod is not None and hasattr(server_mod, "STATE"):
             try:
                 server_mod.STATE.stop_demo(silent=True)
@@ -807,7 +787,6 @@ class DesktopServiceManager:
             except Exception:
                 pass
 
-        # 2. Stop CCR ONLY if we started it
         if ccr_started and ccr_cmd:
             try:
                 cmd_line = f'cmd.exe /c ""{ccr_cmd}" stop"'
@@ -913,11 +892,11 @@ def main(argv: list[str] | None = None) -> int:
         try:
             old_dir.rename(storage_dir.parent)
         except OSError:
-            pass  # in use by an older build: start with a fresh profile
+            pass
     try:
         storage_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
-        storage_dir = None  # type: ignore[assignment]
+        storage_dir = None
 
     window = webview.create_window(
         WINDOW_TITLE,

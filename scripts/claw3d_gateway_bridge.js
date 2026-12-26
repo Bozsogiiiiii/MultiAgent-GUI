@@ -1,16 +1,5 @@
 "use strict";
 
-/**
- * Agentorium <-> Claw3D Gateway Bridge
- *
- * Speaks Claw3D's WebSocket gateway protocol v3 on ws://127.0.0.1:18789,
- * mirrors live Agentorium agents/chat/permissions over SSE, and routes
- * Claw3D chat.send messages to real OpenAI-compatible providers configured in
- * .env and configs/ccr-config.json (with fallback to Agentorium /api/prompt).
- *
- * Zero extra npm packages required: resolves `ws` from vendor/claw3d/node_modules/ws.
- */
-
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
@@ -117,10 +106,6 @@ const DEFAULT_LLM_CHAIN = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// CCR provider / model registry
-// ---------------------------------------------------------------------------
-
 function resolveApiKey(rawKey) {
   if (typeof rawKey !== "string") return "";
   const trimmed = rawKey.trim();
@@ -210,17 +195,13 @@ function buildLlmCandidates(overrideModelId) {
   return candidates;
 }
 
-// ---------------------------------------------------------------------------
-// Live state mirror
-// ---------------------------------------------------------------------------
-
 let mcProjectDir = REPO_ROOT;
 let mcConnected = false;
 let sseReq = null;
 let sseReconnectTimer = null;
 
-const mcAgents = new Map(); // exact mirror of Agentorium agents
-const localAgents = new Map(); // fallback agents if MC unreachable during create
+const mcAgents = new Map();
+const localAgents = new Map();
 const deletedAgentIds = new Set();
 const agentLastStatus = new Map();
 const agentLastTool = new Map();
@@ -230,7 +211,7 @@ const files = new Map();
 const sessionSettings = new Map();
 const conversationHistory = new Map();
 const seenMessageIds = new Set();
-const pendingEchoes = new Map(); // `${agentId}|${sender}|${text}` -> expiryMs
+const pendingEchoes = new Map();
 const activeRuns = new Map();
 const activeSendEventFns = new Set();
 
@@ -395,10 +376,6 @@ function hasActiveBridgeRunForAgent(agentId) {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// HTTP helpers
-// ---------------------------------------------------------------------------
-
 function httpJsonRequest(urlString, { method = "GET", headers = {}, body = null, timeoutMs = 10000, signal = null } = {}) {
   return new Promise((resolve, reject) => {
     let parsed;
@@ -477,13 +454,8 @@ async function syncMessageToMissionControl(agentId, sender, text) {
       timeoutMs: 4000,
     });
   } catch {
-    // Graceful fallback if endpoint is unavailable or Agentorium is offline.
   }
 }
-
-// ---------------------------------------------------------------------------
-// Live LLM execution
-// ---------------------------------------------------------------------------
 
 function buildSystemPrompt(agent) {
   const worktree = agent.worktree || "main";
@@ -582,10 +554,6 @@ async function fallbackMissionControlPrompt(agentId, message) {
   } catch {}
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Agentorium SSE sync
-// ---------------------------------------------------------------------------
 
 function seedHistoryFromAgent(agent) {
   if (!agent || !agent.id || !Array.isArray(agent.messages)) return;
@@ -900,7 +868,6 @@ async function fetchInitialMissionControlState() {
       applyStateSnapshot(res.json);
     }
   } catch {
-    // Will retry via SSE reconnect loop.
   }
 }
 
@@ -976,7 +943,6 @@ function connectMissionControlSse() {
           if (line === "") {
             flushFrame();
           } else if (line.startsWith(":")) {
-            // heartbeat comment
           } else if (line.startsWith("event:")) {
             eventName = line.slice(6).trim() || "message";
           } else if (line.startsWith("data:")) {
@@ -1008,10 +974,6 @@ function connectMissionControlSse() {
   sseReq = req;
   req.end();
 }
-
-// ---------------------------------------------------------------------------
-// Gateway RPC handler
-// ---------------------------------------------------------------------------
 
 async function handleMethod(method, params, id) {
   const p = params && typeof params === "object" ? params : {};
@@ -1055,7 +1017,6 @@ async function handleMethod(method, params, id) {
         }
       } catch {}
 
-      // Offline fallback: keep locally in bridge state.
       const slug =
         name
           .toLowerCase()
@@ -1412,10 +1373,6 @@ async function handleMethod(method, params, id) {
       return resOk(id, {});
   }
 }
-
-// ---------------------------------------------------------------------------
-// Server startup
-// ---------------------------------------------------------------------------
 
 function startBridge() {
   const httpServer = http.createServer((req, res) => {

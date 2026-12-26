@@ -1,22 +1,3 @@
-<#
-.SYNOPSIS
-    One-command launcher for Agentorium (Windows 11).
-
-.PARAMETER InstallHooks
-    Merge configs\claude-hooks.json into ~/.claude/settings.json before starting.
-
-.PARAMETER NoBrowser
-    Do not automatically open the UI in the default browser.
-
-.PARAMETER NoRouter
-    Skip starting CLIProxyAPI (port 8317) and claude-code-router (port 3456).
-
-.PARAMETER NoClaw3D
-    Skip starting the Claw3D gateway bridge (port 18789) and Claw3D 3D Office server (port 3000).
-
-.PARAMETER Port
-    Port for the Agentorium server (default: 8787).
-#>
 [CmdletBinding()]
 param(
     [switch]$InstallHooks,
@@ -30,7 +11,6 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = $PSScriptRoot
 Set-Location $RepoRoot
 
-# Refresh PATH with Machine + User so node, npm, claude, ccr, python are always found
 $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
 $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
 $env:Path = "$machinePath;$userPath"
@@ -80,7 +60,6 @@ $ccrStartedByUs = $false
 $ccrCmdExe = $null
 
 try {
-    # 1. CLIProxyAPI (port 8317)
     $proxyStatus = "SKIPPED"
     $proxyExe = Join-Path $RepoRoot "bin\cliproxyapi.exe"
     $proxyCfg = Join-Path $RepoRoot "configs\cliproxy-config.yaml"
@@ -102,7 +81,6 @@ try {
         }
     }
 
-    # 2. claude-code-router (port 3456)
     $ccrStatus = "SKIPPED"
     $ccrCmdExe = (Get-Command ccr.cmd -ErrorAction SilentlyContinue).Source
     if (-not $ccrCmdExe) {
@@ -143,7 +121,6 @@ try {
         }
     }
 
-    # 3. Claw3D WS Gateway Bridge (port 18789) & Claw3D 3D Office Server (port 3000)
     $bridgeStatus = "SKIPPED"
     $claw3dStatus = "SKIPPED"
     $claw3dPort = if ($env:CLAW3D_PORT) { [int]$env:CLAW3D_PORT } else { 3000 }
@@ -235,7 +212,6 @@ try {
         }
     }
 
-    # 4. Agentorium Orchestrator / Unified UI (server.py)
     $url = "http://127.0.0.1:$Port"
     Write-Host ""
     Write-Host "========================================" -ForegroundColor Cyan
@@ -260,7 +236,6 @@ try {
     }
 
     $env:PORT = "$Port"
-    # Exit code 42 = the auto-updater installed a new version and wants a restart.
     $env:MISSION_CONTROL_LAUNCHER = "start.ps1"
     do {
         & python (Join-Path $RepoRoot "server.py")
