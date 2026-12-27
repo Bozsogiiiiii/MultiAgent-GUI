@@ -3,10 +3,11 @@
 import { createCore } from './core.js';
 import installSettings from './settings.js';
 import deck from './v-deck.js';
+import radial from './v-radial.js';
 import tree from './v-tree.js';
 
-const SHEETS = ['base', 'settings', 'v-deck', 'v-tree'];
-const VIEWS = [deck, tree];
+const SHEETS = ['base', 'settings', 'v-deck', 'v-radial', 'v-tree'];
+const VIEWS = [deck, radial, tree];
 
 function stylesheet(name) {
   const link = document.createElement('link');
