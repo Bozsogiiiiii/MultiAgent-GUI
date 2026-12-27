@@ -3,12 +3,13 @@
 import { createCore } from './core.js';
 import installSettings from './settings.js';
 import deck from './v-deck.js';
+import designer from './v-designer.js';
 import office from './v-office.js';
 import radial from './v-radial.js';
 import tree from './v-tree.js';
 
-const SHEETS = ['base', 'settings', 'v-deck', 'v-radial', 'v-tree', 'v-office'];
-const VIEWS = [deck, radial, tree, office];
+const SHEETS = ['base', 'settings', 'v-deck', 'v-radial', 'v-tree', 'v-office', 'v-designer'];
+const VIEWS = [deck, radial, designer, tree, office];
 
 function stylesheet(name) {
   const link = document.createElement('link');
