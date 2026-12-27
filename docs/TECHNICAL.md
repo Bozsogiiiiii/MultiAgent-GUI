@@ -146,6 +146,22 @@ The server is a thin layer over the REST API. The tools are pre-approved with `-
 | `worktrees_update`, `project_changed` | The worktrees or the project folder change |
 | `prefs_update`, `demo_status` | The view or the demo changes |
 
+### 5.1 Agent measurements
+
+Every agent in the state carries a `metrics` object, built by `agent_metrics.py`. Nothing is estimated: a key without a source is absent.
+
+| Key | Source |
+|---|---|
+| `tokens`, `context_tokens` | `message.usage` from the hook's transcript file, the live run's stream-json output and the Claude Desktop watcher |
+| `context_window`, `cost_usd` | The CLI's closing `result` event |
+| `todos` | `TodoWrite`, `TaskCreate` and `TaskUpdate` calls |
+| `files` | `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls |
+| `prompt`, `started_at`, `ended_at` | The last prompt and the first run and completion |
+
+A transcript path comes from a hook payload, so it is not trusted. Only a `.jsonl` file that resolves to a place inside the Claude `projects` folder is read, in limited chunks, and only the numbers are kept. Usage is counted once per message ID.
+
+The views in `static/views/` render these values inside a shadow root, so their styles do not reach the rest of the app.
+
 ## 6. REST API
 
 The base address is `http://127.0.0.1:8787`. Requests and responses are JSON.

@@ -93,7 +93,7 @@ To end a task early, press **Stop**, which replaces **Send** while an agent is w
 | **Blocked** | Waiting for your permission. |
 | **Completed** | A subagent has finished. |
 
-### 4.3 Four views
+### 4.3 Views
 
 - **Loom** is the default for new installations. Your saved view takes precedence. Select an agent by name or from the list to follow its route and open chat. **Filter activity** limits the log to that agent. Use **Reduce motion**, **Low detail**, or **Reset camera** (Escape) as needed. If WebGL fails, the dashboard shows Normal without changing your preference.
 - The permission strip shows one request at a time. Both decisions pause for 600 ms after a change. Scroll to the end of long commands before approving. Bracketed Unicode codes flag hidden characters.
@@ -101,6 +101,16 @@ To end a task early, press **Stop**, which replaces **Send** while an agent is w
 - **Normal** shows the agents as a tree, with a message field on every card.
 - **Office 3D** shows them in a 3D office. Drag to turn the camera, scroll to zoom.
 - **Office 2D** shows a pixel-art office. Click a desk to talk to that agent.
+- **Views** holds five more ways to watch the same agents. Pick one at the top; the app remembers it.
+  - **Bridge** is an overview with a card for every agent and the latest activity.
+  - **Radial** places the agents on rings around the project.
+  - **Designer** shows the team as a layered graph. It also has team templates and drafts that you can save, import and export. A draft creates real agents only after you press **Create team** and confirm.
+  - **Hierarchy** shows who started whom, with chat, files and model in side panels.
+  - **Office** draws a desk for every agent.
+
+In **Views** you can choose one of six themes and open **Settings** to change sizes, layout and colours. These choices affect only the views. Approving and denying still happens in the permission strip.
+
+The views show only what was measured. Tokens, context, cost, progress and changed files come from what Claude Code reports. Where nothing was reported you see **—**.
 
 ![Office 2D: each agent has a desk](screenshots/office-2d.png)
 
@@ -113,7 +123,7 @@ The upper part is the chat with the selected agent. The lower part shows **Live 
 | Keys | Action |
 |---|---|
 | `Ctrl+1` / `Ctrl+2` | Dashboard / Agent Designer |
-| `Alt+1` / `Alt+2` / `Alt+3` / `Alt+4` | Normal / Office 3D / Office 2D / Loom |
+| `Alt+1` / `Alt+2` / `Alt+3` / `Alt+4` / `Alt+5` | Normal / Office 3D / Office 2D / Loom / Views |
 | `Enter` | Send the message |
 | `Esc` | Close the open window |
 
