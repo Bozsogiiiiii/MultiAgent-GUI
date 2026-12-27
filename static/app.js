@@ -260,6 +260,9 @@
     settingsPaneRouting: document.getElementById('settings-pane-routing'),
     claudeAppModeBadge: document.getElementById('claude-app-mode-badge'),
     claudeAppModeHint: document.getElementById('claude-app-mode-hint'),
+    codexAppModeBadge: document.getElementById('codex-app-mode-badge'),
+    btnCodexModeNative: document.getElementById('btn-codex-mode-native'),
+    btnCodexModeCcr: document.getElementById('btn-codex-mode-ccr'),
     btnClaudeModeNative: document.getElementById('btn-claude-mode-native'),
     btnClaudeModeCcr: document.getElementById('btn-claude-mode-ccr'),
     settingsRoutingForm: document.getElementById('settings-routing-form'),
@@ -2932,10 +2935,48 @@
     }
   }
 
+  function renderCodexAppMode(info) {
+    if (!els.codexAppModeBadge || !els.btnCodexModeNative || !els.btnCodexModeCcr) return;
+    const st = info || (settingsState.catalog && settingsState.catalog.codex_app_mode) || (settingsState.data && settingsState.data.codex_app_mode) || null;
+    if (!st) return;
+    const isNative = st.mode === 'native';
+    const isCcr = st.mode === 'ccr';
+    els.codexAppModeBadge.className = `pricing-badge ${isNative ? 'is-free' : isCcr ? 'is-freemium' : 'is-custom'}`;
+    els.codexAppModeBadge.textContent = isNative ? t('codex.nativeName') : isCcr ? t('codex.ccrName') : t('codex.unknownName');
+    els.btnCodexModeNative.classList.toggle('active', isNative);
+    els.btnCodexModeCcr.classList.toggle('active', isCcr);
+  }
+
+  async function switchCodexAppMode(mode) {
+    if (!els.btnCodexModeNative || !els.btnCodexModeCcr) return;
+    els.btnCodexModeNative.disabled = true;
+    els.btnCodexModeCcr.disabled = true;
+    try {
+      const res = await apiFetch('/api/settings/codex-app-mode', {
+        method: 'POST',
+        body: JSON.stringify({ mode }),
+      });
+      if (settingsState.catalog) settingsState.catalog.codex_app_mode = res.codex_app_mode;
+      if (settingsState.data) settingsState.data.codex_app_mode = res.codex_app_mode;
+      renderCodexAppMode(res.codex_app_mode);
+      if (!res.ok) {
+        showToast(t('codex.switchFailed', { error: res.error }), 'error');
+      } else {
+        showToast(mode === 'native' ? t('codex.nativeOn') : t('codex.ccrOn'), 'success');
+      }
+    } catch (err) {
+      showToast(t('codex.switchFailed', { error: err.message }), 'error');
+    } finally {
+      els.btnCodexModeNative.disabled = false;
+      els.btnCodexModeCcr.disabled = false;
+    }
+  }
+
   function renderRoutingTab() {
     const cat = settingsState.catalog;
     if (!cat) return;
     renderClaudeAppMode(cat.claude_app_mode);
+    renderCodexAppMode(cat.codex_app_mode);
     const groups = cat.groups || [];
     const r = cat.routing || {};
     populateRouteSelect(els.routeGlobalPrimary, groups, r.primary || '', { allowEmpty: true, emptyLabel: t('common.automatic') });
@@ -3669,6 +3710,7 @@
     renderLiveModelsStrip(payload.live_cliproxy_models || []);
     renderOAuthJobBanner(payload.oauth_job || null);
     renderClaudeAppMode(payload.claude_app_mode || null);
+    renderCodexAppMode(payload.codex_app_mode || null);
 
     const job = payload.oauth_job;
     if (job && (job.status === 'starting' || job.status === 'waiting')) {
@@ -4100,6 +4142,12 @@
     }
     if (els.btnSettingsSync) {
       els.btnSettingsSync.addEventListener('click', syncCcrFromSettings);
+    }
+    if (els.btnCodexModeNative) {
+      els.btnCodexModeNative.addEventListener('click', () => switchCodexAppMode('native'));
+    }
+    if (els.btnCodexModeCcr) {
+      els.btnCodexModeCcr.addEventListener('click', () => switchCodexAppMode('ccr'));
     }
     if (els.btnClaudeModeNative) {
       els.btnClaudeModeNative.addEventListener('click', () => switchClaudeAppMode('native'));
@@ -4807,6 +4855,7 @@
       if (isOpen(els.addApiModal)) relabelAddApiModal();
     }
     renderClaudeAppMode();
+    renderCodexAppMode();
     if (settingsState.catalog) {
       keepValues([
         els.routeGlobalPrimary, els.routeGlobalThink, els.routeGlobalBg,

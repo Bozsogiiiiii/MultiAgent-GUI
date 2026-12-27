@@ -216,6 +216,15 @@ The same tab decides which models your normal Claude Desktop app and `claude` co
 
 After changing it, close Claude Desktop completely, including the tray icon, and open it again.
 
+### 7.2 Codex app mode
+
+The second switch on the same tab decides where Codex (in the ChatGPT app and the `codex` command) sends its requests:
+
+- **Original Codex**: your ChatGPT account and the OpenAI models.
+- **CCR router**: the models routed by Agentorium.
+
+After changing it, quit the ChatGPT app completely and open it again. Before Agentorium removes its router settings from `~/.codex/config.toml`, it saves the previous file as `config.toml.agentorium.bak`.
+
 ## 8. Updates
 
 The app looks for a new version at every start and then every 6 hours. By default it downloads, installs and restarts by itself, but waits while an agent is working. Change this in **Settings → Updates & GitHub**.
@@ -248,6 +257,7 @@ Never share the `.env` file or the `.auth` folder. They hold your keys and sign-
 | “No answer in time” | Press **Sync CCR** in Settings. If that does not help, run `ccr stop`, then `ccr start`. |
 | A second account replaced the first | Sign in again with the link method, in a private window. |
 | Claude Desktop does not show its own models | **Settings → Routing & models → Original Claude**, then restart Claude Desktop completely. |
+| Codex in the ChatGPT app does not use your ChatGPT account | **Settings → Routing & models → Original Codex**, then quit the ChatGPT app completely and open it again. |
 | Permission requests do not appear | Install the hooks, see [Permissions](#54-permissions). |
 | The desktop icon still says “Claude Mission Control” | That was the app's old name. Delete the old shortcut and `ClaudeMissionControl.exe`, then make a shortcut to `Agentorium.exe`. |
 

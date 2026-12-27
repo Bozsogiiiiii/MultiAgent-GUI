@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -1558,6 +1559,7 @@ def _load_routing_config() -> dict[str, str]:
         "fallback2": "",
         "fallback3": "",
         "claude_app_mode": "",
+        "codex_app_mode": "",
     }
     with _META_FILE_LOCK:
         if ROUTING_CONFIG_FILE.is_file():
@@ -1599,7 +1601,7 @@ def _load_routing_config() -> dict[str, str]:
 
 
 def _save_routing_config(cfg: dict[str, Any]) -> dict[str, str]:
-    keys = ("primary", "think", "background", "fallback1", "fallback2", "fallback3", "claude_app_mode")
+    keys = ("primary", "think", "background", "fallback1", "fallback2", "fallback3", "claude_app_mode", "codex_app_mode")
     with _META_FILE_LOCK:
         existing: dict[str, Any] = {}
         if ROUTING_CONFIG_FILE.is_file():
@@ -1617,6 +1619,8 @@ def _save_routing_config(cfg: dict[str, Any]) -> dict[str, str]:
                 cleaned[k] = str(existing.get(k) or "").strip()
         if cleaned["claude_app_mode"] not in ("", "native", "ccr_3p"):
             cleaned["claude_app_mode"] = ""
+        if cleaned["codex_app_mode"] not in ("", "native", "ccr"):
+            cleaned["codex_app_mode"] = ""
         _atomic_write_json(ROUTING_CONFIG_FILE, cleaned)
     return cleaned
 
@@ -1842,6 +1846,153 @@ def set_claude_app_mode(mode: str) -> dict[str, Any]:
     }
 
 
+def _codex_config_path() -> Path:
+    home = os.environ.get("CODEX_HOME", "").strip()
+    return (Path(home) if home else Path.home() / ".codex") / "config.toml"
+
+
+def _codex_uses_ccr(data: dict[str, Any]) -> bool:
+    provider = (data.get("model_providers") or {}).get(data.get("model_provider"))
+    return isinstance(provider, dict) and _points_at_ccr(provider.get("base_url"))
+
+
+def _strip_ccr_from_codex_config(text: str, fallback_model: str) -> tuple[str, bool]:
+    """Remove CCR's routing from a Codex config and nothing else.
+
+    CCR's marker blocks can also hold the user's own keys and tables, so only the
+    marker lines, the routing keys and the router's provider table are removed. The
+    result is written only if every other parsed value is unchanged.
+    """
+    try:
+        expected = tomllib.loads(text)
+        if not _codex_uses_ccr(expected):
+            return text, False
+    except (ValueError, AttributeError, TypeError):
+        return text, False
+
+    provider = str(expected.pop("model_provider"))
+    del expected["model_providers"][provider]
+    has_parent_header = re.search(r"(?m)^\s*\[\s*model_providers\s*\]", text)
+    if not expected["model_providers"] and not has_parent_header:
+        del expected["model_providers"]
+    expected.pop("model_catalog_json", None)
+    # A "provider/model" or "provider,model" name is a CCR route, unknown to OpenAI.
+    model = str(expected.get("model") or "")
+    routed_model = "/" in model or "," in model
+    if routed_model:
+        if fallback_model:
+            expected["model"] = fallback_model
+        else:
+            del expected["model"]
+
+    markers = re.compile(r"# (BEGIN|END) CCR managed (profile|Codex provider)\b|# CCR configured model = ")
+    name = re.escape(provider)
+    own_table = re.compile(rf"""\[\s*model_providers\s*\.\s*(["']?){name}\1\s*[\].]""")
+    kept: list[str] = []
+    in_root, in_own_table = True, False
+    for line in text.splitlines(keepends=True):
+        bare = line.strip()
+        if markers.match(bare):
+            continue
+        if bare.startswith("["):
+            in_root = False
+            in_own_table = bool(own_table.match(bare))
+        if in_own_table and bare and not bare.startswith("#"):
+            continue
+        key = re.match(r"(model_provider|model_catalog_json|model)\s*=", bare) if in_root else None
+        if key and key.group(1) != "model":
+            continue
+        if key and routed_model:
+            if fallback_model:
+                kept.append(f"model = {json.dumps(fallback_model)}" + ("\r\n" if line.endswith("\r\n") else "\n"))
+            continue
+        kept.append(line)
+    cleaned = "".join(kept)
+    try:
+        if tomllib.loads(cleaned) != expected:
+            return text, False
+    except ValueError:
+        return text, False
+    return cleaned, True
+
+
+def get_codex_app_mode_status() -> dict[str, Any]:
+    """Where Codex sends its requests: "native", "ccr", or "unknown" if unreadable."""
+    try:
+        data = tomllib.loads(_codex_config_path().read_text(encoding="utf-8-sig"))
+        mode = "ccr" if _codex_uses_ccr(data) else "native"
+    except FileNotFoundError:
+        mode = "native"
+    except (OSError, ValueError, AttributeError, TypeError):
+        mode = "unknown"
+    return {"mode": mode}
+
+
+def _clean_codex_config_to_native() -> None:
+    path = _codex_config_path()
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return
+    fallback_model = ""
+    try:
+        original = path.with_name("config.toml.ccr-original").read_text(encoding="utf-8-sig")
+        fallback_model = str(tomllib.loads(original).get("model") or "")
+    except (OSError, ValueError):
+        pass
+    cleaned, changed = _strip_ccr_from_codex_config(text, fallback_model)
+    if not changed:
+        return
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    try:
+        path.with_name("config.toml.agentorium.bak").write_bytes(raw)
+        tmp = path.with_name("config.toml.agentorium.tmp")
+        tmp.write_bytes(cleaned.encode(encoding))
+        os.replace(tmp, path)
+    except OSError as exc:
+        applog.error("codex", f"Could not restore the native Codex config: {exc}")
+
+
+_CODEX_APPLY_TIMEOUT_S = 8.0
+
+
+def set_codex_app_mode(mode: str) -> dict[str, Any]:
+    norm = str(mode or "").strip().lower()
+    if norm not in ("native", "ccr"):
+        return {"ok": False, "error": f"Invalid mode: {mode}"}
+
+    cfg = _load_routing_config()
+    cfg["codex_app_mode"] = norm
+    _save_routing_config(cfg)
+
+    if norm == "native":
+        _clean_codex_config_to_native()
+
+    sync_res = _sync_and_reload_ccr()
+
+    if norm == "native":
+        _clean_codex_config_to_native()
+
+    # CCR writes the Codex config a moment after it reports that it is running.
+    deadline = time.monotonic() + _CODEX_APPLY_TIMEOUT_S
+    status = get_codex_app_mode_status()
+    while status["mode"] != norm and time.monotonic() < deadline:
+        time.sleep(0.25)
+        status = get_codex_app_mode_status()
+
+    error = ""
+    if not sync_res.get("ok"):
+        # Without a successful sync CCR may still hold the previous choice.
+        error = str(sync_res.get("error") or "CCR could not be updated.")
+    elif status["mode"] != norm:
+        error = f"{_codex_config_path()} did not change to the selected mode."
+    result: dict[str, Any] = {"ok": not error, "codex_app_mode": status, "sync": sync_res}
+    if error:
+        result["error"] = error
+    return result
+
+
 def _model_matches_oauth_provider(model_id: str, provider: str) -> bool:
     low = model_id.lower()
     if provider == "claude":
@@ -2007,6 +2158,7 @@ def build_models_catalog() -> dict[str, Any]:
         "by_route": by_route,
         "routing": _load_routing_config(),
         "claude_app_mode": get_claude_app_mode_status(),
+        "codex_app_mode": get_codex_app_mode_status(),
     }
 
 
@@ -2672,6 +2824,7 @@ def get_settings_providers_payload() -> dict[str, Any]:
         "oauth_job": OAUTH_MANAGER.status(),
         "live_cliproxy_models": _fetch_cliproxy_live_models(),
         "claude_app_mode": get_claude_app_mode_status(),
+        "codex_app_mode": get_codex_app_mode_status(),
     }
 
 
@@ -6745,6 +6898,13 @@ class MissionRequestHandler(BaseHTTPRequestHandler):
             mode = str(body.get("mode") or "").strip().lower()
             result = set_claude_app_mode(mode)
             self._send_json(result, status=HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST)
+            return
+
+        if path == "/api/settings/codex-app-mode":
+            mode = str(body.get("mode") or "").strip().lower()
+            result = set_codex_app_mode(mode)
+            # A failed switch still returns 200, so the interface can show the real mode.
+            self._send_json(result, status=HTTPStatus.OK if "codex_app_mode" in result else HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/settings/routing":

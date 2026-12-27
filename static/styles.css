@@ -3132,7 +3132,8 @@ html, body {
   color: var(--success-text);
 }
 
-.claude-mode-btn.active[data-mode="ccr_3p"] {
+.claude-mode-btn.active[data-mode="ccr_3p"],
+.claude-mode-btn.active[data-mode="ccr"] {
   background: rgba(122, 162, 255, 0.16);
   border-color: rgba(122, 162, 255, 0.55);
   color: var(--cyan);

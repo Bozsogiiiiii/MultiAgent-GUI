@@ -212,6 +212,7 @@ Invoke-RestMethod http://127.0.0.1:8787/api/prompt -Method Post -ContentType "ap
 | `POST /api/settings/oauth/delete` | `filename` | Delete an OAuth account (sign out) + CCR sync. |
 | `POST /api/settings/sync` | `{}` | Manual `sync-ccr-config.py` + CCR restart. |
 | `POST /api/settings/claude-app-mode` | `mode` (`native`\|`ccr_3p`) | Switch the regular Claude Desktop & CLI mode. |
+| `POST /api/settings/codex-app-mode` | `mode` (`native`\|`ccr`) | Switch the Codex (ChatGPT app & CLI) mode. |
 | `POST /api/settings/routing` | `primary`, `think`, `background`, `fallback1..3` | Save global routing + the `pm` base model and reload CCR. |
 | `POST /api/onboarding/install` | `component` | Install one component from the fixed list. |
 | `POST /api/onboarding/start-services` / `complete` | `{}` | Start local services / finish the wizard. |
@@ -308,6 +309,10 @@ Models whose name ends in `:free` are always labeled Free; other models of a `fr
 ### 7.5 Claude app mode
 
 `set_claude_app_mode` switches the normal Claude Desktop and CLI between `native` and `ccr_3p`. In `native` mode it removes the router settings from Claude's files but keeps the eight hooks. The router stays active for Agentorium in both modes.
+
+### 7.6 Codex app mode
+
+`set_codex_app_mode` switches Codex between `native` and `ccr`. The choice is stored as `codex_app_mode` in `data/routing_config.json`; `sync-ccr-config.py` enables or disables CCR's Codex profile from it. In `native` mode the server also removes CCR's managed blocks from `$CODEX_HOME/config.toml` (default `~/.codex`), only when the active provider points at the local CCR port. It removes the marker lines, `model_provider`, `model_catalog_json` and the router's provider table, keeps everything else (also inside CCR's blocks), writes nothing if any other value would change, and keeps a backup in `config.toml.agentorium.bak`. The switch reports success only when the sync succeeded and the config shows the chosen mode. Until a mode is chosen, the profile is left as it is.
 
 ## 8. Updates and releases
 

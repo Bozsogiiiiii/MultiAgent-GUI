@@ -633,6 +633,28 @@
             <div class="claude-mode-hint hidden" id="claude-app-mode-hint"></div>
           </div>
 
+          <div class="routing-form-card claude-app-mode-card" id="codex-app-mode-card">
+            <div class="settings-section-head">
+              <div>
+                <div class="settings-section-title">
+                  <span data-i18n="codex.title">Codex app mode (ChatGPT app &amp; CLI)</span>
+                  <span class="pricing-badge is-custom" id="codex-app-mode-badge" data-i18n="claude.checking">Checking…</span>
+                </div>
+                <div class="settings-section-sub">
+                  <strong data-i18n="codex.nativeName">Original Codex</strong>: <span data-i18n="codex.nativeDesc">Codex uses your ChatGPT account and the OpenAI models directly.</span> <strong data-i18n="codex.ccrName">CCR (router)</strong>: <span data-i18n="codex.ccrDesc">Codex sends its requests through the local CCR router.</span>
+                </div>
+              </div>
+            </div>
+            <div class="claude-mode-toggle" role="group" aria-label="Codex app mode switch" data-i18n-aria-label="codex.toggle">
+              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-codex-mode-native" data-mode="native" data-i18n="codex.nativeButton">
+                Original Codex (OpenAI models)
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm claude-mode-btn" id="btn-codex-mode-ccr" data-mode="ccr" data-i18n="codex.ccrButton">
+                CCR router (routed models)
+              </button>
+            </div>
+          </div>
+
           <form class="routing-form-card" id="settings-routing-form" autocomplete="off">
             <div class="settings-section-head">
               <div>

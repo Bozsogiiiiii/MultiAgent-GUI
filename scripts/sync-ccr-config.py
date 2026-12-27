@@ -204,6 +204,25 @@ def _merge_providers(current: list[dict], managed: list[dict], owned: set[str]) 
     return merged
 
 
+def apply_app_modes(prof: dict, claude_app_mode: str, codex_app_mode: str) -> None:
+    """Enable or disable CCR's global takeover per app; an empty mode leaves the profile as is."""
+    for agent, block_key, mode, routed in (
+        ("claude-code", "claudeCode", claude_app_mode, "ccr_3p"),
+        ("codex", "codex", codex_app_mode, "ccr"),
+    ):
+        if not mode:
+            continue
+        wanted = mode == routed
+        block = prof.get(block_key)
+        if isinstance(block, dict):
+            block["enabled"] = wanted
+        entries = prof.get("profiles")
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("agent") == agent:
+                    entry["enabled"] = wanted
+
+
 def main() -> int:
     _load_dotenv()
     appdata = os.environ.get("APPDATA", "")
@@ -405,6 +424,7 @@ def main() -> int:
     ]
 
     claude_app_mode = ""
+    codex_app_mode = ""
     routing_cfg_path = REPO_ROOT / "data" / "routing_config.json"
     if routing_cfg_path.is_file():
         try:
@@ -415,6 +435,9 @@ def main() -> int:
             raw_mode = str(rcfg.get("claude_app_mode") or "").strip().lower()
             if raw_mode in ("native", "ccr_3p"):
                 claude_app_mode = raw_mode
+            raw_codex_mode = str(rcfg.get("codex_app_mode") or "").strip().lower()
+            if raw_codex_mode in ("native", "ccr"):
+                codex_app_mode = raw_codex_mode
 
             def _valid_route(val: object) -> str:
                 s = str(val or "").strip()
@@ -449,19 +472,9 @@ def main() -> int:
     cfg["gateway"] = {"enabled": True, "host": "127.0.0.1", "port": ccr_port}
     cfg["routerEndpoint"] = f"http://127.0.0.1:{ccr_port}"
 
-    if claude_app_mode in ("native", "ccr_3p"):
-        want_ccr_takeover = (claude_app_mode == "ccr_3p")
-        prof = cfg.get("profile")
-        if isinstance(prof, dict):
-            cc_block = prof.get("claudeCode")
-            if isinstance(cc_block, dict):
-                cc_block["enabled"] = want_ccr_takeover
-            prof_list = prof.get("profiles")
-            if isinstance(prof_list, list):
-                for pe in prof_list:
-                    if isinstance(pe, dict) and pe.get("agent") == "claude-code":
-                        pe["enabled"] = want_ccr_takeover
-            cfg["profile"] = prof
+    prof = cfg.get("profile")
+    if isinstance(prof, dict):
+        apply_app_modes(prof, claude_app_mode, codex_app_mode)
 
     router = cfg.get("Router") or {}
     router["default"] = default_route

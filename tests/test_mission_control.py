@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import py_compile
@@ -13,10 +14,12 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1248,6 +1251,139 @@ class TestRequestAndStateHardening(unittest.TestCase):
         finally:
             for index in range(300):
                 state.agents.pop(f"bulk-{index}", None)
+
+
+class TestCodexAppMode(unittest.TestCase):
+    ROUTED = (
+        "# BEGIN CCR managed profile\n"
+        'model_provider = "claude-code-router"\n'
+        'model = "gpt-test"\n'
+        'model_catalog_json = "ccr-model-catalog.json"\n'
+        "# END CCR managed profile\n"
+        'service_tier = "priority"\n'
+        "\n"
+        "# BEGIN CCR managed Codex provider\n"
+        "[model_providers.claude-code-router]\n"
+        'base_url = "http://127.0.0.1:3456/v1"\n'
+        "# END CCR managed Codex provider\n"
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        import server
+
+        cls.server = server
+        spec = importlib.util.spec_from_file_location("ccr_sync", REPO_ROOT / "scripts" / "sync-ccr-config.py")
+        cls.sync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.sync)
+
+    def test_strip_restores_native_config(self) -> None:
+        for text in (self.ROUTED, self.ROUTED.replace("\n", "\r\n")):
+            cleaned, changed = self.server._strip_ccr_from_codex_config(text, "gpt-fallback")
+            self.assertTrue(changed)
+            self.assertEqual(tomllib.loads(cleaned), {"model": "gpt-test", "service_tier": "priority"})
+
+    def test_strip_replaces_router_model(self) -> None:
+        routed = self.ROUTED.replace('"gpt-test"', '"cliproxy/acct-00000000/gpt-test"')
+        cleaned, _ = self.server._strip_ccr_from_codex_config(routed, "gpt-fallback")
+        self.assertEqual(tomllib.loads(cleaned)["model"], "gpt-fallback")
+        cleaned, _ = self.server._strip_ccr_from_codex_config(routed, "")
+        self.assertNotIn("model", tomllib.loads(cleaned))
+
+    def test_strip_keeps_foreign_and_broken_configs(self) -> None:
+        for text in (self.ROUTED.replace(":3456", ":9999"), 'model = "a"\n', "model = "):
+            self.assertEqual(self.server._strip_ccr_from_codex_config(text, ""), (text, False))
+
+    def test_native_switch_rewrites_file_and_keeps_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CODEX_HOME": tmp}):
+            config = Path(tmp) / "config.toml"
+            config.write_bytes(self.ROUTED.encode("utf-8"))
+            self.assertEqual(self.server.get_codex_app_mode_status(), {"mode": "ccr"})
+            self.server._clean_codex_config_to_native()
+            self.assertEqual(self.server.get_codex_app_mode_status(), {"mode": "native"})
+            backup = Path(tmp) / "config.toml.agentorium.bak"
+            self.assertEqual(backup.read_bytes(), self.ROUTED.encode("utf-8"))
+
+    def test_sync_toggles_only_the_chosen_agent(self) -> None:
+        prof = {
+            "codex": {"enabled": True},
+            "claudeCode": {"enabled": True},
+            "profiles": [{"agent": "codex", "enabled": True}, {"agent": "claude-code", "enabled": True}],
+        }
+        self.sync.apply_app_modes(prof, "", "native")
+        self.assertFalse(prof["codex"]["enabled"])
+        self.assertEqual([p["enabled"] for p in prof["profiles"]], [False, True])
+        self.assertTrue(prof["claudeCode"]["enabled"])
+        self.sync.apply_app_modes(prof, "native", "ccr")
+        self.assertEqual([p["enabled"] for p in prof["profiles"]], [True, False])
+
+    def test_strip_keeps_user_settings_inside_the_managed_blocks(self) -> None:
+        routed = self.ROUTED.replace(
+            "# END CCR managed profile", 'show_all_sessions = true\n# END CCR managed profile'
+        ).replace(
+            "# END CCR managed Codex provider",
+            "\n[projects.work]\ntrust_level = \"trusted\"\n# END CCR managed Codex provider",
+        )
+        cleaned, changed = self.server._strip_ccr_from_codex_config(routed, "")
+        self.assertTrue(changed)
+        self.assertEqual(tomllib.loads(cleaned), {
+            "model": "gpt-test", "show_all_sessions": True, "service_tier": "priority",
+            "projects": {"work": {"trust_level": "trusted"}},
+        })
+
+    def test_strip_without_markers_keeps_other_profiles(self) -> None:
+        routed = "\n".join(line for line in self.ROUTED.splitlines() if not line.startswith("#"))
+        routed = routed.replace('"gpt-test"', '"cliproxy/a/gpt"') + '\n[profiles.other]\nmodel_provider = "ollama"\n'
+        cleaned, _ = self.server._strip_ccr_from_codex_config(routed, "gpt-fallback")
+        self.assertEqual(tomllib.loads(cleaned), {
+            "model": "gpt-fallback", "service_tier": "priority",
+            "profiles": {"other": {"model_provider": "ollama"}},
+        })
+
+    def test_strip_accepts_an_explicit_parent_header(self) -> None:
+        routed = self.ROUTED.replace("[model_providers.", "[model_providers]\n[model_providers.")
+        cleaned, changed = self.server._strip_ccr_from_codex_config(routed, "")
+        self.assertTrue(changed)
+        self.assertEqual(tomllib.loads(cleaned)["model_providers"], {})
+
+    def test_config_with_bom_is_restored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CODEX_HOME": tmp}):
+            config = Path(tmp) / "config.toml"
+            config.write_text(self.ROUTED, encoding="utf-8-sig")
+            self.assertEqual(self.server.get_codex_app_mode_status(), {"mode": "ccr"})
+            self.server._clean_codex_config_to_native()
+            self.assertEqual(self.server.get_codex_app_mode_status(), {"mode": "native"})
+            self.assertTrue(config.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+    def test_switch_reports_what_really_happened(self) -> None:
+        server = self.server
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CODEX_HOME": tmp}), \
+                mock.patch.object(server, "ROUTING_CONFIG_FILE", Path(tmp) / "routing.json"), \
+                mock.patch.object(server, "_CODEX_APPLY_TIMEOUT_S", 2.0):
+            config = Path(tmp) / "config.toml"
+
+            def router_writes_late() -> dict[str, Any]:
+                threading.Timer(0.3, config.write_text, [self.ROUTED], {"encoding": "utf-8"}).start()
+                return {"ok": True}
+
+            with mock.patch.object(server, "_sync_and_reload_ccr", router_writes_late):
+                result = server.set_codex_app_mode("ccr")
+            self.assertEqual((result["ok"], result["codex_app_mode"]), (True, {"mode": "ccr"}))
+
+            with mock.patch.object(server, "_sync_and_reload_ccr", lambda: {"ok": False, "error": "sync broke"}):
+                result = server.set_codex_app_mode("native")
+            self.assertEqual((result["ok"], result["error"]), (False, "sync broke"))
+
+            config.write_text("model = ", encoding="utf-8")
+            with mock.patch.object(server, "_sync_and_reload_ccr", lambda: {"ok": True}), \
+                    mock.patch.object(server, "_CODEX_APPLY_TIMEOUT_S", 0.0):
+                result = server.set_codex_app_mode("native")
+            self.assertEqual((result["ok"], result["codex_app_mode"]), (False, {"mode": "unknown"}))
+
+    def test_invalid_mode_is_rejected(self) -> None:
+        self.assertFalse(self.server.set_codex_app_mode("other")["ok"])
 
 
 class TestDocumentation(unittest.TestCase):
