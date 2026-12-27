@@ -33,13 +33,14 @@
 
   const t = (key, params) => window.I18N.t(key, params);
 
-  const VISUAL_MODES = ['loom', 'normal', 'office3d', 'office2d'];
+  const VISUAL_MODES = ['loom', 'normal', 'office3d', 'office2d', 'views'];
   const VISUAL_MODE_STORAGE_KEY = 'mc:visual_mode';
   const VISUAL_MODE_HINTS = {
     loom: 'hint.loom',
     normal: 'hint.normal',
     office3d: 'hint.office3d',
     office2d: 'hint.office2d',
+    views: 'mode.viewsHint',
   };
   const DEFAULT_CLAW3D_PORT = 3000;
 
@@ -971,9 +972,79 @@
     loom?.updateState({ ...snapshot, permissions: getPendingPermissions(), activities: state.activities });
   }
 
+  const viewsView = document.getElementById('views-view');
+  let views, loadingViews, viewsFailed = false;
+
+  const viewActions = {
+    select: (id) => selectAgent(id),
+    send: (id, text) => sendPrompt(id, text),
+    stop: (id) => stopAgent(id),
+    addAgent: () => openNewAgentModal(),
+    models: async () => {
+      const catalog = await loadModelsCatalog();
+      return (catalog?.groups || []).flatMap((group) => (group.options || [])
+        .map((item) => ({ value: item.route, label: item.model, group: group.label || group.group_id })));
+    },
+    setModel: async (id, route) => {
+      try {
+        const res = await apiFetch('/api/agents/config', {
+          method: 'POST',
+          body: JSON.stringify({ agent_id: id, route_primary: route }),
+        });
+        if (res?.agent) upsertAgent(res.agent);
+        renderAll();
+        syncVisualRenderers();
+      } catch (err) {
+        showToast(t('views.modelFailed', { error: err.message }), 'error');
+      }
+    },
+    deployTeam: (team) => deployTeamPreset(team),
+    copy: async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(t('views.copied'), 'success', 2000);
+      } catch {
+        showToast(t('views.copyFailed'), 'error');
+      }
+    },
+    // Approving stays in the permission strip; a view only takes the user there.
+    revealApprovals: () => {
+      const strip = document.getElementById('permission-strip');
+      strip.scrollIntoView({ block: 'nearest' });
+      strip.querySelector('button')?.focus();
+    },
+  };
+
+  function viewsFallback() {
+    viewsFailed = true;
+    views = null;
+    if (state.visualMode !== 'views') return;
+    setVisualMode('normal', { persist: false, syncLocalStorage: false });
+    showToast(t('views.failed'), 'warning');
+  }
+
+  async function loadViews() {
+    if (views || loadingViews || viewsFailed) return;
+    loadingViews = true;
+    try {
+      const { mount } = await import('./views/index.js');
+      views = await mount(document.getElementById('views-stage'), viewActions, window.I18N);
+      updateRendererVisibility();
+      syncVisualRenderers();
+    } catch (err) {
+      console.error('Failed to mount the views:', err);
+      viewsFallback();
+    } finally {
+      loadingViews = false;
+    }
+  }
+
   function syncVisualRenderers() {
     const snapshot = getOfficeSnapshot();
     if (state.visualMode === 'loom') syncLoom(snapshot);
+    if (state.visualMode === 'views') {
+      views?.update({ ...snapshot, permissions: getPendingPermissions(), activities: state.activities });
+    }
     if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.updateState === 'function') {
       try {
         window.MissionOffice2D.updateState(snapshot);
@@ -988,6 +1059,9 @@
     const showLoom = inMission && state.visualMode === 'loom';
     if (showLoom) loadLoom();
     loom?.setVisible(showLoom);
+    const showViews = inMission && state.visualMode === 'views';
+    if (showViews) loadViews();
+    views?.setVisible(showViews);
     const show2d = inMission && state.visualMode === 'office2d';
 
     if (state.office2dMounted && window.MissionOffice2D && typeof window.MissionOffice2D.setVisible === 'function') {
@@ -1031,13 +1105,14 @@
     const persist = options.persist !== false;
     const syncStorage = options.syncLocalStorage !== false;
 
-    if (next === 'loom' && loomFailed) {
-      if (persist) showToast(t('loom.failed'), 'warning');
+    if ((next === 'loom' && loomFailed) || (next === 'views' && viewsFailed)) {
+      if (persist) showToast(t(next === 'views' ? 'views.failed' : 'loom.failed'), 'warning');
       else if (state.visualMode !== 'normal') setVisualMode('normal', { persist: false, syncLocalStorage: false });
       return;
     }
     state.visualMode = next;
     loomView.classList.toggle('hidden', next !== 'loom');
+    viewsView.classList.toggle('hidden', next !== 'views');
     renderActivities();
     if (syncStorage) writeStoredVisualMode(next);
 
@@ -1058,7 +1133,7 @@
     if (els.treeViewport) els.treeViewport.classList.toggle('hidden', next !== 'normal');
     if (els.office3dViewport) els.office3dViewport.classList.toggle('hidden', next !== 'office3d');
     if (els.office2dViewport) els.office2dViewport.classList.toggle('hidden', next !== 'office2d');
-    if (els.officeQuickPromptBar) els.officeQuickPromptBar.classList.toggle('hidden', next === 'normal');
+    if (els.officeQuickPromptBar) els.officeQuickPromptBar.classList.toggle('hidden', next === 'normal' || next === 'views');
 
     if (next === 'office3d') {
       if (state.claw3dLoaded) {
@@ -4143,6 +4218,7 @@
         if (e.key === '2') { e.preventDefault(); switchTab('mission'); setVisualMode('office3d', { persist: true }); }
         if (e.key === '4') { e.preventDefault(); switchTab('mission'); setVisualMode('loom'); }
         if (e.key === '3') { e.preventDefault(); switchTab('mission'); setVisualMode('office2d', { persist: true }); }
+        if (e.key === '5') { e.preventDefault(); switchTab('mission'); setVisualMode('views', { persist: true }); }
         return;
       }
 

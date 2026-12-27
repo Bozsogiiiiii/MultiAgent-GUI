@@ -400,7 +400,7 @@ class TestMissionControlIntegration(unittest.TestCase):
         for key in ("project_dir", "ui_prefs", "demo_running", "agents", "permissions", "activities", "worktrees", "pool"):
             self.assertIn(key, state, f"Missing key in /api/state: {key}")
         self.assertIsInstance(state["ui_prefs"], dict)
-        self.assertIn(state["ui_prefs"].get("visual_mode"), ("loom", "normal", "office3d", "office2d"))
+        self.assertIn(state["ui_prefs"].get("visual_mode"), ("loom", "normal", "office3d", "office2d", "views"))
         self.assertIsInstance(state["agents"], list)
         self.assertIsInstance(state["permissions"], list)
         self.assertIsInstance(state["activities"], list)
@@ -913,7 +913,7 @@ class TestLocalPersistenceAndReset(unittest.TestCase):
     def test_loom_default_and_saved_view(self) -> None:
         proc, url = self._start_server()
         self.assertEqual(_http_json(f"{url}/api/state")[1]["ui_prefs"]["visual_mode"], "loom")
-        for mode in ("normal", "office2d", "loom"):
+        for mode in ("normal", "office2d", "views", "loom"):
             status, response = _http_json(f"{url}/api/prefs", method="POST", json_body={"visual_mode": mode})
             self.assertEqual(status, 200)
             self.assertEqual(response["ui_prefs"]["visual_mode"], mode)

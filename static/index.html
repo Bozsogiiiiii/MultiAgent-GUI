@@ -194,6 +194,7 @@
                 </svg>
                 <span data-i18n="mode.office2d">Office 2D</span>
               </button>
+              <button type="button" class="visual-mode-btn" id="btn-mode-views" data-visual-mode="views" aria-pressed="false" title="Views (Alt+5)" data-i18n-title="mode.viewsTitle"><span data-i18n="mode.views">Views</span></button>
             </div>
             <div class="stage-mode-right">
               <span class="stage-hint" id="stage-mode-hint">Click a card for live chat · Send prompts inline · Alt+1/2/3 switches mode</span>
@@ -214,6 +215,9 @@
           </div>
 
           <div class="stage-viewports" id="stage-viewports">
+            <div id="views-view" class="hidden">
+              <div id="views-stage"></div>
+            </div>
             <div id="loom-view" class="hidden">
               <div id="loom-tools">
                 <select id="loom-roster" data-i18n-aria-label="loom.agent"></select>
