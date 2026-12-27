@@ -1008,8 +1008,9 @@ html, body {
 }
 
 /* Loom routes use fixed instrument colors, independent of dashboard theme. */
-#views-view { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; }
-#views-stage { flex:1; min-height:0; }
+#views-view { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; overflow:auto; }
+/* A floor keeps the views usable when the permission strip takes the height; the panel then scrolls. */
+#views-stage { flex:1 0 520px; }
 #loom-view { display:flex; flex:1; min-height:0; flex-direction:column; }
 #loom-tools {
   display:flex; align-items:center; flex-wrap:wrap; gap:4px 14px; padding:5px 12px;
