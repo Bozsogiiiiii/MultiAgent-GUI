@@ -23,12 +23,13 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from updater import UPDATER
+import agent_metrics
 import applog
 import errorcodes
 import github_auth
@@ -42,6 +43,7 @@ STATE_FILE = DATA_DIR / "mission_state.json"
 VALID_VISUAL_MODES = ("loom", "normal", "office3d", "office2d")
 PERSIST_MAX_MESSAGES = 80
 PERSIST_MAX_ACTIVITIES = 150
+MAX_TRANSCRIPT_OFFSETS = 200
 TOOL_IDLE_TIMEOUT_S = 1800.0
 MISSION_ROSTER_MAX_CHARS = 10000
 DESIGNER_DIST_DIR = BASE_DIR / "vendor" / "agent-architecture" / "dist"
@@ -3212,6 +3214,7 @@ class MissionControlState:
         self.demo_run_id: int = 0
         self._watcher_reset_epoch: float | None = None
         self._watcher_offsets: dict[str, int] = {}
+        self._transcript_offsets: dict[str, int] = {}
         self._watcher_last_agent_text: dict[str, str] = {}
         self._watcher_stop_event = threading.Event()
         self._watcher_thread: threading.Thread | None = None
@@ -3338,6 +3341,7 @@ class MissionControlState:
                 "route_fallback_3_label": str(item.get("route_fallback_3_label") or ""),
                 "updated_at": str(item.get("updated_at") or utc_now_iso()),
                 "messages": msgs,
+                "metrics": agent_metrics.restore(item.get("metrics")),
             }
 
         raw_acts = data.get("activities")
@@ -3356,6 +3360,12 @@ class MissionControlState:
                 if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
                     self._watcher_offsets[k] = max(0, int(v))
 
+        raw_offsets = data.get("transcript_offsets")
+        if isinstance(raw_offsets, dict):
+            for k, v in list(raw_offsets.items())[-MAX_TRANSCRIPT_OFFSETS:]:
+                if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool):
+                    self._transcript_offsets[k] = max(0, v)
+
     def _save_state(self) -> None:
         if self._loading or self._save_blocked:
             return
@@ -3372,6 +3382,7 @@ class MissionControlState:
                 "activities": [dict(a) for a in self.activities[:PERSIST_MAX_ACTIVITIES]],
                 "watcher_reset_epoch": self._watcher_reset_epoch,
                 "watcher_offsets": dict(self._watcher_offsets),
+                "transcript_offsets": dict(self._transcript_offsets),
             }
         try:
             serialized = json.dumps(payload, ensure_ascii=False, indent=2)
@@ -3394,6 +3405,7 @@ class MissionControlState:
         return {
             **{k: v for k, v in agent.items() if k != "_lock"},
             "messages": [dict(m) for m in agent.get("messages", [])],
+            "metrics": agent_metrics.public(agent.get("metrics")),
             "run_active": agent.get("id") in self._active_runs,
         }
 
@@ -3709,6 +3721,9 @@ class MissionControlState:
                         raw_m = str(ev_msg.get("model") or meta_model_raw or "").strip()
                         m_name, p_label = decode_ccr_model(raw_m) if raw_m else (meta_model, meta_provider)
                         content = ev_msg.get("content")
+                        message_id = str(ev_msg.get("id") or "")
+                        usage = ev_msg.get("usage")
+                        self._measure(agent_id, lambda m: agent_metrics.add_usage(m, message_id, usage))
                         if isinstance(content, list):
                             for block in content:
                                 if not isinstance(block, dict):
@@ -3730,6 +3745,7 @@ class MissionControlState:
                                         session_id=ev_sid,
                                         simulated=False,
                                     )
+                                    self._measure_tool(agent_id, t_name, block.get("input"))
                                     self.append_message(agent_id, "tool", f"▶ {summary}")
                                     self.add_activity(
                                         "tool",
@@ -4125,6 +4141,7 @@ class MissionControlState:
                 if route_fallback_3_label is not None:
                     existing["route_fallback_3_label"] = route_fallback_3_label
                 existing["updated_at"] = now
+            agent_metrics.mark_status(existing.setdefault("metrics", {}), existing["status"], now)
             if simulated is True:
                 self.simulated_agents.add(agent_id)
             elif simulated is False:
@@ -4134,6 +4151,51 @@ class MissionControlState:
         if broadcast:
             self.broadcast("agent_update", agent_copy)
         return agent_copy
+
+    def _measure(self, agent_id: str, change: Callable[[dict[str, Any]], Any]) -> None:
+        """Apply a measurement to an agent and tell the clients when it changed."""
+        with self.lock:
+            agent = self.agents.get(agent_id)
+            if agent is None:
+                return
+            metrics = agent.setdefault("metrics", {})
+            before = agent_metrics.public(metrics)
+            change(metrics)
+            if agent_metrics.public(metrics) == before:
+                return
+            agent_copy = self._clone_agent(agent)
+        self._save_state()
+        self.broadcast("agent_update", agent_copy)
+
+    def _measure_transcript(self, agent_id: str, event_name: str, payload: dict[str, Any]) -> None:
+        # A subagent's events also carry the parent session's transcript, which is not its own.
+        own = payload.get("agent_transcript_path")
+        is_subagent = bool(payload.get("agent_id") or payload.get("subagent_id")) or event_name.startswith("Subagent")
+        path = agent_metrics.transcript_file(own if own else (None if is_subagent else payload.get("transcript_path")))
+        if path is None:
+            return
+        key = str(path)
+        with self.lock:
+            offset = self._transcript_offsets.get(key, 0)
+        new_offset, found = agent_metrics.read_transcript(path, offset, sidechain=bool(own))
+
+        def _add(metrics: dict[str, Any]) -> None:
+            for message_id, usage in found:
+                agent_metrics.add_usage(metrics, message_id, usage)
+
+        self._measure(agent_id, _add)
+        with self.lock:
+            self._transcript_offsets.pop(key, None)
+            self._transcript_offsets[key] = new_offset
+            while len(self._transcript_offsets) > MAX_TRANSCRIPT_OFFSETS:
+                del self._transcript_offsets[next(iter(self._transcript_offsets))]
+        self._save_state()
+
+    def _measure_tool(self, agent_id: str, tool: str, tool_input: Any, response: Any = None) -> None:
+        self._measure(
+            agent_id,
+            lambda metrics: agent_metrics.apply_tool(metrics, tool, tool_input, response, utc_now_iso()),
+        )
 
     def update_agent_config(self, agent_id: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         aid = str(agent_id or "").strip()
@@ -4486,6 +4548,7 @@ class MissionControlState:
             simulated=False if session_id_str else None,
         )
         agent_name = agent["name"]
+        self._measure_transcript(agent_id, event_name, payload)
 
         if event_name == "SessionStart":
             source = str(payload.get("source") or "").strip()
@@ -4500,6 +4563,7 @@ class MissionControlState:
         if event_name == "UserPromptSubmit":
             prompt_text = str(payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or "").strip()
             self.upsert_agent(agent_id, status="Running", last_tool="Prompt")
+            self._measure(agent_id, lambda m: agent_metrics.set_prompt(m, prompt_text))
             if prompt_text:
                 clipped = prompt_text[:1500]
                 if not self._is_recent_duplicate_message(agent_id, "user", clipped):
@@ -4513,6 +4577,7 @@ class MissionControlState:
         if event_name == "SubagentStart":
             desc = str(payload.get("description") or payload.get("prompt") or "").strip()
             self.upsert_agent(agent_id, status="Running")
+            self._measure(agent_id, lambda m: agent_metrics.set_prompt(m, desc))
             text = f"Subagent started: {desc[:180]}" if desc else "Subagent started."
             self.append_message(agent_id, "system", text)
             self.add_activity("hook", f"SubagentStart — {agent_name}", agent_id=agent_id, agent_name=agent_name)
@@ -4548,6 +4613,7 @@ class MissionControlState:
                 elif resp.get("exit_code") is not None:
                     resp_note = f" → exit {resp['exit_code']}"
             self.upsert_agent(agent_id, status="Running", last_tool=tool_name or summary[:48])
+            self._measure_tool(agent_id, tool_name, tool_input, resp)
             self.append_message(agent_id, "tool", f"✓ {tool_name or 'Tool'}{resp_note}")
             self.add_activity("tool", f"PostToolUse: {tool_name or 'Tool'}{resp_note}", agent_id=agent_id, agent_name=agent_name)
             return {"ok": True, "event": event_name, "agent_id": agent_id}
@@ -4711,6 +4777,7 @@ class MissionControlState:
 
         user_msg = self.append_message(target_id, "user", prompt_text)
         self.upsert_agent(target_id, status="Running")
+        self._measure(target_id, lambda m: agent_metrics.set_prompt(m, prompt_text))
         self.add_activity(
             "prompt",
             f"Prompt sent to {agent['name']}: {prompt_text[:120]}",
@@ -4884,6 +4951,7 @@ class MissionControlState:
         is_api_error = False
         error_summary = ""
         saw_result = False
+        run_message_ids: list[str] = []
         timed_out = threading.Event()
         finished = threading.Event()
         activity = {} if activity is None else activity
@@ -4982,6 +5050,11 @@ class MissionControlState:
                         ev_has_error = bool(event.get("error"))
                         msg_obj = event.get("message")
                         blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
+                        if isinstance(msg_obj, dict):
+                            message_id = str(msg_obj.get("id") or "")
+                            usage = msg_obj.get("usage")
+                            run_message_ids.append(message_id)
+                            self._measure(agent_id, lambda m: agent_metrics.add_usage(m, message_id, usage))
                         if isinstance(blocks, list):
                             for block in blocks:
                                 if not isinstance(block, dict):
@@ -4994,6 +5067,7 @@ class MissionControlState:
                                     tinput = block.get("input")
                                     summary = summarize_tool_input(tname, tinput)
                                     self.upsert_agent(agent_id, status="Running", last_tool=tname)
+                                    self._measure_tool(agent_id, tname, tinput)
                                     self.append_message(agent_id, "tool", f"▶ {summary}")
                                     self.add_activity(
                                         "tool",
@@ -5014,6 +5088,7 @@ class MissionControlState:
                                         emitted_reply = True
                     elif etype == "result":
                         saw_result = True
+                        self._measure(agent_id, lambda m: agent_metrics.apply_result(m, run_message_ids, event))
                         result_text = str(event.get("result") or "").strip()
                         if bool(event.get("is_error")) or result_text.lower().startswith("api error:"):
                             is_api_error = True

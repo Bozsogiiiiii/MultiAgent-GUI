@@ -129,7 +129,7 @@ def _validate_tree(root: Path) -> None:
     for rel in ("server.py", "updater.py", "VERSION", "static/index.html", "static/app.js"):
         if not (root / rel).is_file():
             raise RuntimeError(f"Invalid update: {rel} is missing")
-    for rel in ("server.py", "updater.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "onboarding.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
+    for rel in ("server.py", "updater.py", "agent_metrics.py", "reporter.py", "applog.py", "errorcodes.py", "github_auth.py", "onboarding.py", "desktop_app.py", "hooks/mission_hook.py", "scripts/mission_mcp.py"):
         path = root / rel
         if path.is_file():
             try:
