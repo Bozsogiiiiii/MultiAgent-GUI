@@ -111,6 +111,7 @@
 .view-tree .t-h{margin-top:6px;font-size:12px;color:var(--mute)}
 .view-tree .t-chat{display:flex;flex-direction:column;gap:6px}
 .view-tree .t-msg{max-width:92%;align-self:flex-start;padding:6px 9px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-s);overflow-wrap:anywhere}
+.view-tree .t-msg.system{color:var(--mute);background:none;border-style:dashed}
 .view-tree .t-msg.user{align-self:flex-end;border-color:var(--accent)}
 .view-tree .t-msg small{font-size:11px;color:var(--mute)}
 .view-tree .t-files{margin:0;padding:0;list-style:none}

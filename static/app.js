@@ -2669,7 +2669,7 @@
       case 'activity': {
         const act = data.activity || data;
         pushActivity(act, true);
-        if (loom && state.visualMode === 'loom') syncLoom(getOfficeSnapshot());
+        if (state.visualMode === 'views' || (loom && state.visualMode === 'loom')) syncVisualRenderers();
         renderActivities();
         break;
       }

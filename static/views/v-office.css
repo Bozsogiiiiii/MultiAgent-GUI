@@ -30,6 +30,7 @@
 .view-office .of-chat{flex:1 1 60px;min-height:48px;display:flex;flex-direction:column;gap:6px;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-s)}
 .view-office .of-msg{flex:none;padding:5px 8px;border-left:3px solid var(--line);background:var(--surface);overflow-wrap:anywhere;font-size:13px}
 .view-office .of-msg b{display:block;font-size:11px;color:var(--mute)}
+.view-office .of-msg[data-who=system]{color:var(--mute);background:none}
 .view-office .of-msg[data-who=user]{border-left-color:var(--accent);margin-left:20px}
 .view-office .of-send input,.view-office .of-win-notes input{flex:1;width:0}
 

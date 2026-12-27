@@ -72,11 +72,16 @@ export default function installDeck(AG) {
       onclick: () => setComposer(!ui.composing) }, icon('plus', 16), ' ' + tt('newTask'));
     const form = el('form', { class: 'composer', hidden: !ui.composing, onsubmit: (e) => {
       e.preventDefault();
-      if (!AG.send(AG.state.lead, ui.draft)) { AG.toast(tt('typeFirst')); input.focus(); return; }
-      ui.draft = '';
-      input.value = '';
-      setComposer(false);
-      AG.select(AG.state.lead);
+      const text = ui.draft;
+      const sent = AG.send(AG.state.lead, text);
+      if (!sent) { AG.toast(tt('typeFirst')); input.focus(); return; }
+      sent.then((ok) => {
+        if (!ok || ui.draft !== text) return;
+        ui.draft = '';
+        input.value = '';
+        setComposer(false);
+        AG.select(AG.state.lead);
+      });
     } }, input, el('button', { class: 'btn primary', type: 'submit', text: tt('send') }));
     function setComposer(open) {
       ui.composing = open;
@@ -196,7 +201,7 @@ export default function installDeck(AG) {
       const nodeOf = (a) => nodes.find((n) => n.id === (ui.mode === 'group' ? a.group : a.id));
       const map = new Map();
       for (const a of AG.agents()) {
-        const parent = a.parent ? AG.agent(a.parent) : null;
+        const parent = a.parent && !a.attached ? AG.agent(a.parent) : null;
         if (!parent) continue;
         const from = nodeOf(parent);
         const to = nodeOf(a);

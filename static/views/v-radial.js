@@ -310,13 +310,19 @@ export default function installRadial(AG) {
           el('dt', { text: tt('branch') }), el('dd', { class: 'mono clip', text: a.branch || '—', title: a.branch || '' })),
         AG.facts(a, ['elapsed', 'tokens', 'cost']),
         meter(tt('progress'), a.progress, 'x-progress'), meter(tt('context'), a.ctx),
-        last ? el('p', { class: 'reply muted', text: (last.who === 'user' ? tt('you') : a.name) + ': ' + last.text }) : null,
+        last ? el('p', { class: 'reply muted', text: (last.who === 'system' ? '' : (last.who === 'user' ? tt('you') : a.name) + ': ') + last.text }) : null,
         el('form', { class: 'row', onsubmit: (e) => {
           e.preventDefault();
           const text = ui.draft;
-          if (!AG.send(a.id, text)) { AG.toast(tt('typeFirst')); return; }
-          ui.draft = '';
-          input.value = '';
+          const sent = AG.send(a.id, text);
+          if (!sent) { AG.toast(tt('typeFirst')); return; }
+          sent.then((ok) => {
+            if (!ok || ui.draft !== text) return;
+            ui.draft = '';
+            input.value = '';
+            const field = AG.root.querySelector('[data-key="' + CSS.escape(input.dataset.key) + '"]');
+            if (field) field.value = '';
+          });
         } }, input, el('button', { class: 'btn', type: 'submit', text: tt('send') })),
         a.running ? el('button', { type: 'button', class: 'btn stop', 'data-key': 'radial-stop', onclick: () => AG.actions.stop(a.id) },
           icon('stop', 12), ' ' + tt('stop')) : null);

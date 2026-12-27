@@ -229,7 +229,7 @@ class TestRunResult(unittest.TestCase):
         agent_metrics.add_usage(metrics, "m1", {"input_tokens": 10, "output_tokens": 1})
         agent_metrics.apply_result(
             metrics,
-            ["m1"],
+            {"m1": {"input_tokens": 10, "output_tokens": 1}},
             {
                 "total_cost_usd": 0.25,
                 "usage": {"input_tokens": 10, "output_tokens": 40},
@@ -243,6 +243,58 @@ class TestRunResult(unittest.TestCase):
         self.assertEqual(public["tokens"]["output"], 40)
         self.assertEqual(public["cost_usd"], 0.25)
         self.assertEqual(public["context_window"], 200000)
+
+    def test_long_run_is_not_counted_twice(self) -> None:
+        metrics: dict = {}
+        run = {f"m{n}": {"input_tokens": 10, "output_tokens": 5} for n in range(150)}
+        for message_id, usage in run.items():
+            agent_metrics.add_usage(metrics, message_id, usage)
+        agent_metrics.apply_result(
+            metrics, run, {"usage": {"input_tokens": 1500, "output_tokens": 750}}
+        )
+        self.assertEqual(metrics["tokens"]["input"], 1500)
+        self.assertEqual(metrics["tokens"]["output"], 750)
+
+    def test_window_follows_the_model_of_the_last_message(self) -> None:
+        metrics: dict = {"context_window": 1000000}
+        both = {"modelUsage": {"big": {"contextWindow": 1000000}, "small": {"contextWindow": 200000}}}
+        agent_metrics.apply_result(metrics, {}, both, "small")
+        self.assertEqual(metrics["context_window"], 200000)
+        agent_metrics.apply_result(metrics, {}, both, "unknown")
+        self.assertNotIn("context_window", metrics)
+
+    def test_window_is_dropped_when_the_model_changes(self) -> None:
+        metrics: dict = {}
+        agent_metrics.apply_result(
+            metrics, {}, {"modelUsage": {"big": {"contextWindow": 1000000}}}, "big"
+        )
+        agent_metrics.add_usage(metrics, "m1", {"input_tokens": 1}, "small")
+        self.assertNotIn("context_window", metrics)
+
+
+class TestCurrentWork(unittest.TestCase):
+    def test_new_prompt_hides_the_old_task_list_until_it_is_updated(self) -> None:
+        metrics: dict = {}
+        agent_metrics.apply_tool(
+            metrics, "TaskCreate", {"subject": "old"}, {"task": {"id": "1"}}, "t"
+        )
+        agent_metrics.set_prompt(metrics, "Something else")
+        self.assertNotIn("todos", metrics)
+        self.assertNotIn("todos", agent_metrics.restore(metrics))
+        agent_metrics.apply_tool(
+            metrics, "TaskUpdate", {"taskId": "1", "status": "in_progress"}, None, "t"
+        )
+        self.assertEqual(metrics["todos"]["total"], 1)
+
+    def test_elapsed_time_restarts_with_a_new_run(self) -> None:
+        metrics: dict = {}
+        agent_metrics.mark_status(metrics, "Running", "t1", None)
+        agent_metrics.mark_status(metrics, "Blocked", "t2", "Running")
+        agent_metrics.mark_status(metrics, "Running", "t3", "Blocked")
+        self.assertEqual(metrics["started_at"], "t1")
+        agent_metrics.mark_status(metrics, "Waiting", "t4", "Running")
+        agent_metrics.mark_status(metrics, "Running", "t5", "Waiting")
+        self.assertEqual(metrics["started_at"], "t5")
 
 
 if __name__ == "__main__":

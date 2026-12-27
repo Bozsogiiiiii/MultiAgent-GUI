@@ -3215,6 +3215,8 @@ class MissionControlState:
         self._watcher_reset_epoch: float | None = None
         self._watcher_offsets: dict[str, int] = {}
         self._transcript_offsets: dict[str, int] = {}
+        # Claude Desktop tool calls still waiting for their result.
+        self._open_tool_calls: dict[str, tuple[str, str, Any]] = {}
         self._watcher_last_agent_text: dict[str, str] = {}
         self._watcher_stop_event = threading.Event()
         self._watcher_thread: threading.Thread | None = None
@@ -3694,6 +3696,7 @@ class MissionControlState:
                     elif ev_type == "user":
                         if event.get("isReplay"):
                             continue
+                        self._measure_tool_results(ev_msg.get("content"), event.get("toolUseResult"))
                         user_text = self._extract_user_message_text(ev_msg.get("content"))
                         if not user_text:
                             continue
@@ -3723,7 +3726,10 @@ class MissionControlState:
                         content = ev_msg.get("content")
                         message_id = str(ev_msg.get("id") or "")
                         usage = ev_msg.get("usage")
-                        self._measure(agent_id, lambda m: agent_metrics.add_usage(m, message_id, usage))
+                        if not event.get("parent_tool_use_id"):
+                            self._measure(
+                                agent_id, lambda m: agent_metrics.add_usage(m, message_id, usage, str(ev_msg.get("model") or ""))
+                            )
                         if isinstance(content, list):
                             for block in content:
                                 if not isinstance(block, dict):
@@ -3745,7 +3751,7 @@ class MissionControlState:
                                         session_id=ev_sid,
                                         simulated=False,
                                     )
-                                    self._measure_tool(agent_id, t_name, block.get("input"))
+                                    self._hold_tool_call(agent_id, block)
                                     self.append_message(agent_id, "tool", f"▶ {summary}")
                                     self.add_activity(
                                         "tool",
@@ -4077,6 +4083,9 @@ class MissionControlState:
         with self.lock:
             now = utc_now_iso()
             existing = self.agents.get(agent_id)
+            previous_status = existing.get("status") if existing else None
+            if existing and session_id and existing.get("session_id") not in (None, "", session_id):
+                agent_metrics.clear_tasks(existing.setdefault("metrics", {}))
             if existing is None:
                 resolved_parent = None if parent_id is ... else parent_id
                 existing = {
@@ -4141,7 +4150,9 @@ class MissionControlState:
                 if route_fallback_3_label is not None:
                     existing["route_fallback_3_label"] = route_fallback_3_label
                 existing["updated_at"] = now
-            agent_metrics.mark_status(existing.setdefault("metrics", {}), existing["status"], now)
+            agent_metrics.mark_status(
+                existing.setdefault("metrics", {}), existing["status"], now, previous_status
+            )
             if simulated is True:
                 self.simulated_agents.add(agent_id)
             elif simulated is False:
@@ -4196,6 +4207,25 @@ class MissionControlState:
             agent_id,
             lambda metrics: agent_metrics.apply_tool(metrics, tool, tool_input, response, utc_now_iso()),
         )
+
+    def _hold_tool_call(self, agent_id: str, block: dict[str, Any]) -> None:
+        with self.lock:
+            self._open_tool_calls[str(block.get("id") or "")] = (
+                agent_id,
+                str(block.get("name") or "").strip(),
+                block.get("input"),
+            )
+            while len(self._open_tool_calls) > 200:
+                del self._open_tool_calls[next(iter(self._open_tool_calls))]
+
+    def _measure_tool_results(self, content: Any, response: Any) -> None:
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            with self.lock:
+                call = self._open_tool_calls.pop(str(block.get("tool_use_id") or ""), None)
+            if call and not block.get("is_error"):
+                self._measure_tool(*call, response)
 
     def update_agent_config(self, agent_id: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         aid = str(agent_id or "").strip()
@@ -4951,7 +4981,10 @@ class MissionControlState:
         is_api_error = False
         error_summary = ""
         saw_result = False
-        run_message_ids: list[str] = []
+        run_usage: dict[str, Any] = {}
+        run_model = ""
+        # Tool use id -> call; it is measured only once its result reports success.
+        tool_calls: dict[str, tuple[str, Any]] = {}
         timed_out = threading.Event()
         finished = threading.Event()
         activity = {} if activity is None else activity
@@ -5040,21 +5073,33 @@ class MissionControlState:
                         self.upsert_agent(agent_id, session_id=sid.strip())
 
                     etype = str(event.get("type") or "").strip().lower()
+                    # A subagent's messages are measured under the subagent, not here.
+                    from_subagent = bool(event.get("parent_tool_use_id"))
                     if etype == "user":
                         msg_obj = event.get("message")
                         blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
                         for block in blocks if isinstance(blocks, list) else []:
                             if isinstance(block, dict) and block.get("type") == "tool_result":
-                                pending_tools.discard(str(block.get("tool_use_id") or ""))
+                                call_id = str(block.get("tool_use_id") or "")
+                                pending_tools.discard(call_id)
+                                call = tool_calls.pop(call_id, None)
+                                if call and not block.get("is_error"):
+                                    self._measure_tool(agent_id, *call, event.get("tool_use_result"))
                     elif etype == "assistant":
                         ev_has_error = bool(event.get("error"))
                         msg_obj = event.get("message")
                         blocks = msg_obj.get("content") if isinstance(msg_obj, dict) else None
-                        if isinstance(msg_obj, dict):
+                        if isinstance(msg_obj, dict) and not from_subagent:
                             message_id = str(msg_obj.get("id") or "")
                             usage = msg_obj.get("usage")
-                            run_message_ids.append(message_id)
-                            self._measure(agent_id, lambda m: agent_metrics.add_usage(m, message_id, usage))
+                            run_model = str(msg_obj.get("model") or run_model)
+                            if message_id and isinstance(usage, dict):
+                                run_usage.pop(message_id, None)
+                                run_usage[message_id] = usage
+                            self._measure(
+                                agent_id,
+                                lambda m: agent_metrics.add_usage(m, message_id, usage, run_model),
+                            )
                         if isinstance(blocks, list):
                             for block in blocks:
                                 if not isinstance(block, dict):
@@ -5067,7 +5112,8 @@ class MissionControlState:
                                     tinput = block.get("input")
                                     summary = summarize_tool_input(tname, tinput)
                                     self.upsert_agent(agent_id, status="Running", last_tool=tname)
-                                    self._measure_tool(agent_id, tname, tinput)
+                                    if not from_subagent:
+                                        tool_calls[str(block.get("id") or "")] = (tname, tinput)
                                     self.append_message(agent_id, "tool", f"▶ {summary}")
                                     self.add_activity(
                                         "tool",
@@ -5088,7 +5134,7 @@ class MissionControlState:
                                         emitted_reply = True
                     elif etype == "result":
                         saw_result = True
-                        self._measure(agent_id, lambda m: agent_metrics.apply_result(m, run_message_ids, event))
+                        self._measure(agent_id, lambda m: agent_metrics.apply_result(m, run_usage, event, run_model))
                         result_text = str(event.get("result") or "").strip()
                         if bool(event.get("is_error")) or result_text.lower().startswith("api error:"):
                             is_api_error = True

@@ -83,6 +83,7 @@ function toTree(agents) {
   const lead = byId.get('pm') || agents.find((a) => !byId.has(a.parent)) || agents[0];
   if (!lead) return { lead: null, agents: [] };
   lead.parent = null;
+  lead.attached = false;
   for (const agent of agents) {
     if (agent === lead) continue;
     const seen = new Set([agent.id]);
@@ -91,7 +92,9 @@ function toTree(agents) {
       seen.add(next.id);
       next = byId.get(next.parent);
     }
-    if (next !== lead) agent.parent = lead.id;
+    // Hung under the lead only to draw one tree; nobody reported that relation.
+    agent.attached = next !== lead;
+    if (agent.attached) agent.parent = lead.id;
   }
   return { lead: lead.id, agents: [lead, ...agents.filter((a) => a !== lead)] };
 }

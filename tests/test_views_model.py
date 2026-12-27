@@ -171,6 +171,13 @@ class TestViewModel(unittest.TestCase):
         )
         self.assertEqual(view["agents"][0]["id"], "pm")
 
+    def test_attached_agents_are_marked(self):
+        view = to_view({"agents": [agent("pm"), agent("y"), agent("z", parent_id="pm")]})
+        self.assertEqual(
+            {a["id"]: a["attached"] for a in view["agents"]},
+            {"pm": False, "y": True, "z": False},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

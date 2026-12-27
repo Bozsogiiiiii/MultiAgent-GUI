@@ -146,7 +146,7 @@ export function createCore({ root, header, stage, toastNode, actions, i18n }) {
       lead: next.lead, agents: next.agents, perms: next.perms, feed: next.feed, files: next.files,
       projectDir: next.projectDir,
       chats: Object.fromEntries(next.agents.map((a) => [a.id,
-        a.messages.map((m) => ({ who: m.sender === 'user' ? 'user' : 'agent', text: m.text }))])),
+        a.messages.map((m) => ({ who: m.sender === 'user' || m.sender === 'agent' ? m.sender : 'system', text: m.text }))])),
     });
     for (const key of Object.keys(GROUPS)) delete GROUPS[key];
     for (const a of next.agents) GROUPS[a.group] = a.group || DASH;
@@ -158,8 +158,8 @@ export function createCore({ root, header, stage, toastNode, actions, i18n }) {
     timer = 0;
     if (!visible) { dirty = true; return; }
     const focus = active();
-    // An open drop-down would close under the user's pointer.
-    if (focus?.tagName === 'SELECT') { schedule(); return; }
+    // An open drop-down would close under the user's pointer. A rebuild leaves the header's alone.
+    if (focus?.tagName === 'SELECT' && stage.contains(focus) && !focus.dataset.picked) { schedule(); return; }
     dirty = false;
     const key = focus?.getAttribute('data-key');
     const range = key && typeof focus.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd] : null;
@@ -200,8 +200,8 @@ export function createCore({ root, header, stage, toastNode, actions, i18n }) {
   function send(agentId, text) {
     const clean = String(text || '').trim();
     if (!clean || !agent(agentId)) return false;
-    actions.send(agentId, clean);
-    return true;
+    // Resolves to false when the server refused it, so the form keeps the text.
+    return Promise.resolve(actions.send(agentId, clean));
   }
   /* The views only point at a pending request. Approving happens in the app's own strip. */
   function permCard(p) {
@@ -292,6 +292,7 @@ export function createCore({ root, header, stage, toastNode, actions, i18n }) {
     const view = views.find((v) => v.id === id) || views[0];
     unmount();
     current = view;
+    if (snapshot) apply();
     if (hooks.beforeMount) hooks.beforeMount(view.id);
     const node = el('div', { class: 'view view-' + view.id });
     stage.append(node);
@@ -325,6 +326,9 @@ export function createCore({ root, header, stage, toastNode, actions, i18n }) {
 
   root.dataset.theme = THEME_IDS.includes(saved.theme) ? saved.theme : 'mely';
   root.dataset.mode = saved.mode === 'dark' ? 'dark' : 'light';
+  // A drop-down that has a new value is closed, so the view may redraw under it.
+  stage.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.dataset.picked = '1'; });
+  stage.addEventListener('pointerdown', (e) => { if (e.target.tagName === 'SELECT') delete e.target.dataset.picked; });
   relabel();
   reduce.addEventListener('change', () => { syncHeader(); repaint(); });
   i18n.onChange(() => {

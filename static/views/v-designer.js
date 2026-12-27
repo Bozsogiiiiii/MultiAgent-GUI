@@ -67,7 +67,7 @@ export default function installDesigner(AG) {
       let id = text(raw?.id, 40) || kind || name;
       while (seen.has(id)) id += '-2';
       seen.add(id);
-      const stage = kind ? ROLES[kind][0] : Math.min(3, Math.max(0, Number(raw?.stage) || 0));
+      const stage = kind ? ROLES[kind][0] : Math.trunc(Math.min(3, Math.max(0, Number(raw?.stage) || 0)));
       agents.push({ id, kind, name, role, stage, route: text(raw?.route, 160) });
     }
     const links = Array.isArray(data?.links)
@@ -121,8 +121,8 @@ export default function installDesigner(AG) {
     if (key === 'import') return (ui.imported?.agents || []).map(draftNode);
     const saved = savedOf(key);
     if (saved) return saved.agents.map(draftNode);
-    return AG.agents().map((a) => ({ id: a.id, name: a.name, role: a.role, task: a.task || a.role, stage: depth(a), parent: a.parent,
-      icon: a.parent ? 'code' : 'lead', model: a.model, route: '', status: a.status, progress: a.progress, live: true }));
+    return AG.agents().map((a) => ({ id: a.id, name: a.name, role: a.role, task: a.task || a.role, stage: depth(a), parent: a.attached ? null : a.parent,
+      icon: a.parent && !a.attached ? 'code' : 'lead', model: a.model, route: '', status: a.status, progress: a.progress, live: true }));
   }
   function defaultLinks(nodes) {
     if (nodes.some((n) => n.live)) return nodes.filter((n) => n.parent).map((n) => [n.parent, n.id]);
@@ -273,7 +273,13 @@ export default function installDesigner(AG) {
         if (store.saved.length) out.push(heading(tt('mine')));
         store.saved.forEach((s, i) => out.push(row('saved' + i, 'save', s.name, tt('savedSub'), s.agents.length, ui.team === 'saved:' + i, () => load('saved:' + i))));
         out.push(el('button', { type: 'button', class: 'btn d-save', 'data-key': 'designer-save', text: tt('save'), onclick: () => save() }));
-        if (savedOf(ui.team)) out.push(el('button', { type: 'button', class: 'btn d-save', 'data-key': 'designer-forget', text: tt('forget'), onclick: () => {
+        if (savedOf(ui.team)) out.push(el('button', { type: 'button', class: 'btn d-save', 'data-key': 'designer-forget', text: tt('forget'), onclick: (e) => {
+          // Deleting cannot be undone, so it needs a second click.
+          if (!e.currentTarget.dataset.armed) {
+            e.currentTarget.dataset.armed = '1';
+            e.currentTarget.textContent = AG.t('set.sure');
+            return;
+          }
           store.saved.splice(Number(ui.team.slice(6)), 1);
           persist();
           for (const key of Object.keys(designs)) if (key.startsWith('saved:')) delete designs[key];

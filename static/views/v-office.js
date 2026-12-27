@@ -532,7 +532,9 @@ export default function installOffice(AG) {
         input.value = draft;
         const form = el('form', { class: 'row of-send', onsubmit: (e) => {
           e.preventDefault();
-          if (AG.send(AG.state.selected, input.value)) { input.value = ''; draft = ''; }
+          const text = input.value;
+          const sent = AG.send(AG.state.selected, text);
+          if (sent) sent.then((ok) => { if (ok && input.value === text) { input.value = ''; draft = ''; } });
         } }, input, el('button', { class: 'btn primary', type: 'submit', text: tt('send') }));
         const { title } = frame('console',
           el('div', { class: 'of-body' }, el('div', { class: 'row' }, pick, state), meta,
@@ -553,10 +555,10 @@ export default function installOffice(AG) {
           stop.hidden = !a.running;
           const mine = AG.perms().filter((p) => p.agent === a.id);
           fill(perm, mine.map((p) => p.id).join(), () => permNodes(mine));
-          const task = AG.opt('show.task') && a.task ? [{ who: 'agent', text: tt('myTask', { task: a.task }) }] : [];
+          const task = AG.opt('show.task') && a.task ? [{ who: 'system', text: tt('myTask', { task: a.task }) }] : [];
           const said = [...task, ...(AG.state.chats[a.id] || [])];
           if (fill(log, JSON.stringify([a.id, said.length, said[said.length - 1]]), () => said.map((m) => el('p', { class: 'of-msg', 'data-who': m.who },
-            el('b', { text: m.who === 'user' ? tt('you') : a.name }), m.text)))) log.scrollTop = log.scrollHeight;
+            m.who === 'system' ? null : el('b', { text: m.who === 'user' ? tt('you') : a.name }), m.text)))) log.scrollTop = log.scrollHeight;
         };
       }
 
@@ -721,7 +723,7 @@ export default function installOffice(AG) {
       function courierState(t) {
         const out = new Map();
         if (!AG.motion()) return out;
-        const able = pl.seats.filter((s) => s.a.parent && seatOf(s.a.parent) && (s.a.status === 'run' || s.a.status === 'done') && s.a.id !== AG.state.selected);
+        const able = pl.seats.filter((s) => s.a.parent && !s.a.attached && seatOf(s.a.parent) && (s.a.status === 'run' || s.a.status === 'done') && s.a.id !== AG.state.selected);
         const lanes = Math.min(3, Math.ceil(able.length / 3));
         for (let lane = 0; lane < lanes; lane += 1) {
           const period = 11;
@@ -751,7 +753,7 @@ export default function installOffice(AG) {
         /* Work links of the selected agent, with packets flowing towards the parent. */
         const sel = AG.state.selected;
         pl.seats.forEach((s) => {
-          const p = s.a.parent && seatOf(s.a.parent);
+          const p = s.a.parent && !s.a.attached && seatOf(s.a.parent);
           if (!p) return;
           const hot = s.a.id === sel || p.a.id === sel;
           const a = [s.x + 0.9, s.y + 1.8];

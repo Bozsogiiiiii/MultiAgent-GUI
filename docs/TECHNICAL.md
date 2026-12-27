@@ -156,9 +156,11 @@ Every agent in the state carries a `metrics` object, built by `agent_metrics.py`
 | `context_window`, `cost_usd` | The CLI's closing `result` event |
 | `todos` | `TodoWrite`, `TaskCreate` and `TaskUpdate` calls |
 | `files` | `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls |
-| `prompt`, `started_at`, `ended_at` | The last prompt and the first run and completion |
+| `prompt`, `started_at`, `ended_at` | The last prompt, and the start and completion of the current run |
 
 A transcript path comes from a hook payload, so it is not trusted. Only a `.jsonl` file that resolves to a place inside the Claude `projects` folder is read, in limited chunks, and only the numbers are kept. Usage is counted once per message ID.
+
+A subagent's messages in a live run are not booked on the parent agent. A tool call from a live run or the Claude Desktop watcher counts only after its result reports success. A new prompt hides the previous task list until the agent updates it.
 
 The views in `static/views/` render these values inside a shadow root, so their styles do not reach the rest of the app.
 

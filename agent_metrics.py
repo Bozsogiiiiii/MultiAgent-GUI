@@ -37,8 +37,14 @@ def _usage(raw: Any) -> dict[str, int]:
     return {name: _count(source.get(key)) for name, key in _USAGE_KEYS.items()}
 
 
-def add_usage(metrics: dict[str, Any], message_id: str, raw_usage: Any) -> bool:
+def add_usage(
+    metrics: dict[str, Any], message_id: str, raw_usage: Any, model: str = ""
+) -> bool:
     """Add one message's usage. A repeated message only adds what has grown."""
+    if model and metrics.get("_window_model") not in (None, model):
+        # The reported window belongs to another model.
+        metrics.pop("context_window", None)
+        metrics.pop("_window_model", None)
     usage = _usage(raw_usage)
     if not message_id or not any(usage.values()):
         return False
@@ -68,9 +74,15 @@ def add_usage(metrics: dict[str, Any], message_id: str, raw_usage: Any) -> bool:
 
 
 def apply_result(
-    metrics: dict[str, Any], message_ids: list[str], event: dict[str, Any]
+    metrics: dict[str, Any],
+    run_usage: dict[str, Any],
+    event: dict[str, Any],
+    model: str = "",
 ) -> bool:
-    """Apply the CLI's closing ``result`` event of one run."""
+    """Apply the CLI's closing ``result`` event of one run.
+
+    ``run_usage`` holds the usage of every message seen in that run, by message ID.
+    """
     changed = False
     cost = event.get("total_cost_usd")
     if (
@@ -83,27 +95,29 @@ def apply_result(
         )
         changed = True
     models = event.get("modelUsage")
-    if isinstance(models, dict):
-        windows = [
-            _count(v.get("contextWindow"))
-            for v in models.values()
-            if isinstance(v, dict)
-        ]
-        if len(windows) == 1 and windows[0]:
-            metrics["context_window"] = windows[0]
+    if isinstance(models, dict) and models:
+        used = model if model in models else (next(iter(models)) if len(models) == 1 else "")
+        entry = models.get(used)
+        window = _count(entry.get("contextWindow")) if isinstance(entry, dict) else 0
+        if window:
+            metrics["context_window"] = window
+            if model:
+                metrics["_window_model"] = model
             changed = True
-    seen = metrics.get("_usage") or {}
-    run = [seen[mid] for mid in dict.fromkeys(message_ids) if mid in seen]
-    if run:
+        elif metrics.pop("context_window", None) is not None:
+            changed = True
+    run = [_usage(raw) for raw in run_usage.values()]
+    if run and "tokens" in metrics:
         reported = _usage(event.get("usage"))
-        last = run[-1]
+        last = (metrics.get("_usage") or {}).get(next(reversed(run_usage)))
         totals = metrics["tokens"]
         for name, value in reported.items():
             missing = value - sum(entry[name] for entry in run)
             if missing > 0:
-                # Stored on the last message so a later transcript read does not add it again.
-                last[name] += missing
                 totals[name] += missing
+                # Stored on the last message so a later transcript read does not add it again.
+                if last is not None:
+                    last[name] += missing
                 changed = True
     return changed
 
@@ -117,7 +131,15 @@ def set_prompt(metrics: dict[str, Any], text: Any) -> bool:
     if not prompt or metrics.get("prompt") == prompt:
         return False
     metrics["prompt"] = prompt
+    # An older task list no longer says what the agent does; it returns when updated.
+    metrics.pop("todos", None)
     return True
+
+
+def clear_tasks(metrics: dict[str, Any]) -> None:
+    """Forget the task list of an earlier session."""
+    metrics.pop("_tasks", None)
+    metrics.pop("todos", None)
 
 
 def _summarize_tasks(metrics: dict[str, Any]) -> None:
@@ -197,9 +219,13 @@ def apply_tool(
     return False
 
 
-def mark_status(metrics: dict[str, Any], status: str, at: str) -> None:
-    """Keep the time of the first run and of completion."""
+def mark_status(
+    metrics: dict[str, Any], status: str, at: str, previous: str | None = None
+) -> None:
+    """Keep the time the current run started and when it completed."""
     if status == "Running":
+        if previous not in ("Running", "Blocked"):
+            metrics["started_at"] = at
         metrics.setdefault("started_at", at)
         metrics.pop("ended_at", None)
     elif status == "Completed" and "started_at" in metrics:
@@ -307,7 +333,7 @@ def restore(raw: Any) -> dict[str, Any]:
         and 0 <= cost < 1e9
     ):
         out["cost_usd"] = float(cost)
-    for key in ("prompt", "started_at", "ended_at", "_last"):
+    for key in ("prompt", "started_at", "ended_at", "_last", "_window_model"):
         if isinstance(raw.get(key), str):
             out[key] = raw[key][:MAX_TEXT]
     if isinstance(raw.get("files"), list):
@@ -325,5 +351,6 @@ def restore(raw: Any) -> dict[str, Any]:
             for tid, t in list(raw["_tasks"].items())[:MAX_TASKS]
             if isinstance(t, dict)
         }
-        _summarize_tasks(out)
+        if raw.get("todos") is not None:
+            _summarize_tasks(out)
     return out

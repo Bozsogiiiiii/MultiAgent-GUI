@@ -84,9 +84,16 @@ export default function installTree(AG) {
       field.value = ui.drafts[key] || '';
       const form = el('form', { class: 't-prompt' + (big ? ' big' : ''), onsubmit: (e) => {
         e.preventDefault();
-        if (!AG.send(a.id, field.value)) return AG.toast(tt('typeFirst'));
-        ui.drafts[key] = '';
-        field.value = '';
+        const text = field.value;
+        const sent = AG.send(a.id, text);
+        if (!sent) return AG.toast(tt('typeFirst'));
+        sent.then((ok) => {
+          if (!ok || ui.drafts[key] !== text) return;
+          ui.drafts[key] = '';
+          field.value = '';
+          const shown = AG.root.querySelector('[data-key="' + CSS.escape(key) + '"]');
+          if (shown) shown.value = '';
+        });
       } }, field, el('button', { class: 'btn primary', type: 'submit', 'aria-label': tt('sendTo', { name: a.name }) }, icon('send', 14)));
       return form;
     }
@@ -177,8 +184,11 @@ export default function installTree(AG) {
       AG.children(lead.id).forEach((a, i) => {
         const tone = TONES[i % TONES.length];
         const r = rect(a.id);
-        if (orientation === 'right') add(horizontal(top.r, top.y, r.l, r.y), tone, a, across(r.l, r.y));
-        else add(vertical(top.x, top.b, r.x, r.t), tone, a, down(r.x, r.t));
+        // No line for an agent that never reported a parent.
+        if (!a.attached) {
+          if (orientation === 'right') add(horizontal(top.r, top.y, r.l, r.y), tone, a, across(r.l, r.y));
+          else add(vertical(top.x, top.b, r.x, r.t), tone, a, down(r.x, r.t));
+        }
         for (const child of below(a.id)) {
           if (!cards.has(child.id)) continue;
           const from = rect(child.parent);
@@ -334,7 +344,7 @@ export default function installTree(AG) {
       const a = AG.agent(AG.state.selected);
       const messages = AG.state.chats[a.id] || [];
       chatBox.replaceChildren(...(messages.length ? messages.slice(-12).map((m) => el('div', { class: 't-msg ' + m.who },
-        el('small', { text: m.who === 'user' ? tt('you') : a.name }), el('p', { text: m.text }))) : [note(tt('noMessages'))]));
+        m.who === 'system' ? null : el('small', { text: m.who === 'user' ? tt('you') : a.name }), el('p', { text: m.text }))) : [note(tt('noMessages'))]));
     }
     function loadModels() {
       if (ui.models) return;
@@ -346,7 +356,7 @@ export default function installTree(AG) {
       chat: (a) => {
         renderChat();
         const kids = AG.children(a.id);
-        const parent = a.parent && AG.agent(a.parent);
+        const parent = a.parent && !a.attached && AG.agent(a.parent);
         return [chatBox, h('changed'), changes(a),
           a.progress === null ? null : el('div', { class: 't-box t-progress x-progress' },
             el('div', { class: 'row' }, el('span', { text: tt('todos', { done: a.todos.done, total: a.todos.total }) }), percent(a)), bar(a.progress)),
