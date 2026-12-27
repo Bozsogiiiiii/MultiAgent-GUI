@@ -2,10 +2,11 @@
 // app's styles cannot affect each other.
 import { createCore } from './core.js';
 import installSettings from './settings.js';
+import deck from './v-deck.js';
 import tree from './v-tree.js';
 
-const SHEETS = ['base', 'settings', 'v-tree'];
-const VIEWS = [tree];
+const SHEETS = ['base', 'settings', 'v-deck', 'v-tree'];
+const VIEWS = [deck, tree];
 
 function stylesheet(name) {
   const link = document.createElement('link');
